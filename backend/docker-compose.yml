@@ -11,7 +11,7 @@ services:
       - PYTHONUNBUFFERED=1
       - DB_PATH=db/forecasts.db
       - WRF_RUN_PASSWORD=${WRF_RUN_PASSWORD:-supersecret_wrf_run_123}
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,capacitor://localhost,http://192.168.1.4:5173,http://192.168.1.4:8000,null}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,capacitor://localhost,http://192.168.1.4:5173,http://192.168.1.4:8000,https://nimbus-server.wayhike.com,null}
     volumes:
       # Persist forecast datasets and database
       - ./data:/app/data

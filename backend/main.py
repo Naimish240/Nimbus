@@ -51,6 +51,7 @@ origins = [
     'capacitor://localhost',
     'http://192.168.1.4:5173',
     'http://192.168.1.4:8000',
+    'https://nimbus-server.wayhike.com',
     'null',  # Android WebView may send Origin: null for local/capacitor assets
 ]
 

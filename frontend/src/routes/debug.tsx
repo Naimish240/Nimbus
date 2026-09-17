@@ -232,7 +232,7 @@ function DebugPage() {
               type="text"
               value={currentUrl}
               onChange={(e) => setCurrentUrl(e.target.value)}
-              placeholder="http://192.168.1.X:8000"
+              placeholder="https://nimbus-server.wayhike.com"
               className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
             />
             <div className="flex gap-2">
@@ -261,12 +261,22 @@ function DebugPage() {
               <button
                 type="button"
                 onClick={() => {
+                  setCurrentUrl("https://nimbus-server.wayhike.com");
+                  handleSaveUrl("https://nimbus-server.wayhike.com");
+                }}
+                className="text-[11px] font-mono px-2.5 py-1 rounded border border-primary/50 bg-primary/10 text-primary hover:bg-primary/20"
+              >
+                nimbus-server.wayhike.com (Production)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setCurrentUrl("http://192.168.1.4:8000");
                   handleSaveUrl("http://192.168.1.4:8000");
                 }}
                 className="text-[11px] font-mono px-2.5 py-1 rounded border border-border/50 bg-background hover:bg-muted"
               >
-                192.168.1.4:8000 (Current LAN)
+                192.168.1.4:8000 (LAN)
               </button>
               <button
                 type="button"
