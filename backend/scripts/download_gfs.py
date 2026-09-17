@@ -107,6 +107,14 @@ def fetch_gfs_hour(date_str, cycle, hour):
     print(f"Downloading {url}...")
     try:
         urllib.request.urlretrieve(url, out_file)
+        # Generate .idx file immediately for faster API reads
+        try:
+            import cfgrib
+            print(f"Generating index for {out_file}...")
+            cfgrib.open_datasets(out_file)
+        except Exception as idx_e:
+            print(f"Index generation failed (non-fatal): {idx_e}")
+            
         return out_file
     except urllib.error.HTTPError as e:
         print(f"HTTP Error {e.code}: {e.reason}")

@@ -50,7 +50,8 @@ function WrfConfigPage() {
     setMessage("");
 
     try {
-      const res = await fetch("http://localhost:8000/wrf/submit", {
+      const API_BASE_URL = import.meta.env.VITE_API_URL || "http://192.168.1.4:8000";
+      const res = await fetch(`${API_BASE_URL}/wrf/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

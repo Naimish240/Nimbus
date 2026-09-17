@@ -299,6 +299,10 @@ export default function WeatherMap2D({ center, hour, forecastData, selectedProfi
         isAnimatingMap = true;
       });
       
+      // Debounced bounds update — waits 5s of map inactivity before
+      // firing onBoundsChange so we don't spam the API during zoom/pan.
+      let boundsTimer: ReturnType<typeof setTimeout> | null = null;
+
       const updateBounds = () => {
         isAnimatingMap = false;
         const size = map.getSize();
@@ -306,6 +310,26 @@ export default function WeatherMap2D({ center, hour, forecastData, selectedProfi
         // Re-seed particles to prevent streaks after zooming/panning
         particles.forEach(p => resetParticle(p, size.x * scale, size.y * scale));
 
+        // Clear any pending debounce
+        if (boundsTimer) clearTimeout(boundsTimer);
+
+        // Wait 5 seconds of no further map interaction before fetching new data
+        boundsTimer = setTimeout(() => {
+          if (onBoundsChangeRef.current) {
+            const bounds = map.getBounds();
+            onBoundsChangeRef.current({
+              min_lat: bounds.getSouth(),
+              max_lat: bounds.getNorth(),
+              min_lon: bounds.getWest(),
+              max_lon: bounds.getEast(),
+            }, map.getZoom());
+          }
+        }, 5000);
+      };
+      
+      map.on("moveend zoomend resize", updateBounds);
+      // Initial load fires immediately (no debounce for first load)
+      setTimeout(() => {
         if (onBoundsChangeRef.current) {
           const bounds = map.getBounds();
           onBoundsChangeRef.current({
@@ -315,10 +339,7 @@ export default function WeatherMap2D({ center, hour, forecastData, selectedProfi
             max_lon: bounds.getEast(),
           }, map.getZoom());
         }
-      };
-      
-      map.on("moveend zoomend resize", updateBounds);
-      setTimeout(() => updateBounds(), 500);
+      }, 500);
 
       registerResolver((x: number, y: number) => {
         const rect = containerRef.current?.getBoundingClientRect();

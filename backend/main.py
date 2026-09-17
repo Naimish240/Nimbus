@@ -45,7 +45,7 @@ app.include_router(wrf.router)
 # Middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=['http://localhost:5173', 'http://localhost'],
+    allow_origins=['http://localhost:5173', 'http://localhost', 'http://192.168.1.4:5173'],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -50,23 +50,31 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
             raise HTTPException(status_code=404, detail=f"Forecast file not found: {grib_path}")
             
         norm_lon = lon % 360
-        sounding_points = []
+        import cfgrib
         
-        # 1. Soil Depths (below ground) with 100 km coastal search fallback
+        # Open all hypercubes in the GRIB file in a single pass.
+        # Now that .idx files are generated at download time, this is extremely fast.
         try:
-            ds_soil = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'depthBelowLandLayer', 'shortName': 'st'}})
-            if 'st' in ds_soil:
-                st_var = ds_soil['st']
-                depths = ds_soil['depthBelowLandLayer'].values if 'depthBelowLandLayer' in ds_soil else [0.0, 0.1, 0.4, 1.0]
-                
-                st_sel = st_var.sel(latitude=lat, longitude=norm_lon, method='nearest').values
-                st_arr = st_sel if hasattr(st_sel, '__iter__') else [st_sel]
-                
-                has_valid_soil = any(not np.isnan(v) for v in st_arr)
-                
-                # Coastal search fallback: if exact point has no soil data (e.g. coastal water), search 100 km radius (~1.0 degree)
-                if not has_valid_soil:
-                    try:
+            dss = cfgrib.open_datasets(grib_path)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Failed to read GRIB: {e}")
+
+        sounding_points = []
+        surface = {}
+        nearest_grid = None
+        
+        # We need to map variables we want to find in the datasets
+        for ds in dss:
+            # 1. Soil
+            if 'st' in ds and 'depthBelowLandLayer' in ds:
+                try:
+                    st_var = ds['st']
+                    depths = ds['depthBelowLandLayer'].values
+                    st_sel = st_var.sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    st_arr = st_sel if hasattr(st_sel, '__iter__') else [st_sel]
+                    
+                    has_valid_soil = any(not np.isnan(v) for v in st_arr)
+                    if not has_valid_soil:
                         sub_st = st_var.sel(
                             latitude=slice(lat + 1.2, lat - 1.2),
                             longitude=slice(max(0, norm_lon - 1.2), min(360, norm_lon + 1.2))
@@ -75,10 +83,8 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                             sub_lats = sub_st['latitude'].values
                             sub_lons = sub_st['longitude'].values
                             vals_3d = sub_st.values
-                            
                             best_dist = float('inf')
                             best_st_arr = None
-
                             for i_lat, c_lat in enumerate(sub_lats):
                                 for j_lon, c_lon in enumerate(sub_lons):
                                     d_lat = (c_lat - lat) * 111.0
@@ -90,88 +96,157 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                                             if dist_km < best_dist:
                                                 best_dist = dist_km
                                                 best_st_arr = cell_vals
-
                             if best_st_arr is not None:
                                 st_arr = best_st_arr
-                    except Exception as err:
-                        print("Coastal soil search error:", err)
 
-                depth_arr = depths if hasattr(depths, '__iter__') else [depths]
-                for idx, val in enumerate(st_arr):
-                    if not np.isnan(val):
-                        d_m = float(depth_arr[min(idx, len(depth_arr)-1)])
-                        alt_km = round(-d_m / 1000.0, 5)
+                    depth_arr = depths if hasattr(depths, '__iter__') else [depths]
+                    for idx, val in enumerate(st_arr):
+                        if not np.isnan(val):
+                            d_m = float(depth_arr[min(idx, len(depth_arr)-1)])
+                            alt_km = round(-d_m / 1000.0, 5)
+                            sounding_points.append({
+                                "alt_km": alt_km,
+                                "alt_mi": round(alt_km * 0.621371, 5),
+                                "pressure_hpa": None,
+                                "temp_c": round(float(val) - 273.15, 1),
+                                "layer": f"Soil ({d_m}m)"
+                            })
+                except Exception as e:
+                    print("Profile soil error:", e)
+
+            # 2. Surface Air (2m) and Surface exact extraction
+            if 't2m' in ds:
+                try:
+                    # sounding entry
+                    val_near = ds['t2m'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    if not np.isnan(val_near):
                         sounding_points.append({
-                            "alt_km": alt_km,
-                            "alt_mi": round(alt_km * 0.621371, 5),
-                            "pressure_hpa": None,
-                            "temp_c": round(float(val) - 273.15, 1),
-                            "layer": f"Soil ({d_m}m)"
+                            "alt_km": 0.002,
+                            "alt_mi": 0.0012,
+                            "pressure_hpa": 1013.25,
+                            "temp_c": round(float(val_near) - 273.15, 1),
+                            "layer": "Surface (2m)"
                         })
-            ds_soil.close()
-        except Exception as e:
-            print("Profile soil error:", e)
-            
-        # 2. Surface Air (2m)
-        try:
-            ds_2m = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'heightAboveGround', 'level': 2}})
-            if 't2m' in ds_2m:
-                val = ds_2m['t2m'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
-                if not np.isnan(val):
-                    sounding_points.append({
-                        "alt_km": 0.002,
-                        "alt_mi": 0.0012,
-                        "pressure_hpa": 1013.25,
-                        "temp_c": round(float(val) - 273.15, 1),
-                        "layer": "Surface (2m)"
-                    })
-            ds_2m.close()
-        except Exception as e:
-            print("Profile surface error:", e)
-
-        # 3. Isobaric Pressure Levels (Atmosphere)
-        try:
-            ds_atm = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 't'}})
-            if 't' in ds_atm:
-                t_sel = ds_atm['t'].sel(latitude=lat, longitude=norm_lon, method='nearest')
-                levels = ds_atm['isobaricInhPa'].values
-                for p in (levels if hasattr(levels, '__iter__') else [levels]):
-                    val = t_sel.sel(isobaricInhPa=p).values
+                    
+                    # surface exact
+                    nearest_pt = ds['t2m'].sel(latitude=lat, longitude=norm_lon, method='nearest')
+                    nearest_grid = {
+                        "lat": round(float(nearest_pt.latitude.values), 4),
+                        "lon": round(float(nearest_pt.longitude.values), 4)
+                    }
+                    try:
+                        val = ds['t2m'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                    except:
+                        val = val_near
                     if not np.isnan(val):
-                        p_float = float(p)
-                        alt_m = 44330.0 * (1.0 - (max(0.1, p_float) / 1013.25) ** 0.1903)
-                        alt_km = round(alt_m / 1000.0, 2)
+                        surface['t2m'] = round(float(val) - 273.15, 1)
                         
-                        if alt_km < 12.0:
-                            layer_name = "Troposphere"
-                        elif alt_km < 14.0:
-                            layer_name = "Tropopause"
-                        elif alt_km < 50.0:
-                            layer_name = "Stratosphere"
-                        elif alt_km < 52.0:
-                            layer_name = "Stratopause"
-                        elif alt_km < 85.0:
-                            layer_name = "Mesosphere"
-                        else:
-                            layer_name = "Thermosphere"
+                    if 'r2' in ds:
+                        try:
+                            val_rh = ds['r2'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                        except:
+                            val_rh = ds['r2'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                        if not np.isnan(val_rh):
+                            surface['rh'] = round(float(val_rh), 1)
+                except Exception as e:
+                    print("Profile surface 2m error:", e)
+
+            # 3. Atmosphere Pressure Levels
+            if 't' in ds and 'isobaricInhPa' in ds:
+                try:
+                    t_sel = ds['t'].sel(latitude=lat, longitude=norm_lon, method='nearest')
+                    levels = ds['isobaricInhPa'].values
+                    for p in (levels if hasattr(levels, '__iter__') else [levels]):
+                        val = t_sel.sel(isobaricInhPa=p).values
+                        if not np.isnan(val):
+                            p_float = float(p)
+                            alt_m = 44330.0 * (1.0 - (max(0.1, p_float) / 1013.25) ** 0.1903)
+                            alt_km = round(alt_m / 1000.0, 2)
                             
-                        sounding_points.append({
-                            "alt_km": alt_km,
-                            "alt_mi": round(alt_km * 0.621371, 2),
-                            "pressure_hpa": p_float,
-                            "temp_c": round(float(val) - 273.15, 1),
-                            "layer": layer_name
-                        })
-            ds_atm.close()
-        except Exception as e:
-            print("Profile atmosphere error:", e)
-            
-        sounding_points.sort(key=lambda item: item["alt_km"])
-        
+                            if alt_km < 12.0:
+                                layer_name = "Troposphere"
+                            elif alt_km < 14.0:
+                                layer_name = "Tropopause"
+                            elif alt_km < 50.0:
+                                layer_name = "Stratosphere"
+                            elif alt_km < 52.0:
+                                layer_name = "Stratopause"
+                            elif alt_km < 85.0:
+                                layer_name = "Mesosphere"
+                            else:
+                                layer_name = "Thermosphere"
+                                
+                            sounding_points.append({
+                                "alt_km": alt_km,
+                                "alt_mi": round(alt_km * 0.621371, 2),
+                                "pressure_hpa": p_float,
+                                "temp_c": round(float(val) - 273.15, 1),
+                                "layer": layer_name
+                            })
+                except Exception as e:
+                    print("Profile atmosphere error:", e)
+
+            # 4. 10m Wind
+            if 'u10' in ds and 'v10' in ds:
+                try:
+                    try:
+                        u = ds['u10'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                        v = ds['v10'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                    except:
+                        u = ds['u10'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                        v = ds['v10'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    if not np.isnan(u) and not np.isnan(v):
+                        surface['u10'] = round(float(u), 2)
+                        surface['v10'] = round(float(v), 2)
+                except Exception:
+                    pass
+
+            # 5. Precipitation
+            if 'prate' in ds:
+                try:
+                    try:
+                        val = ds['prate'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                    except:
+                        val = ds['prate'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    if not np.isnan(val):
+                        surface['precip'] = round(float(val) * 3600, 2)
+                except Exception:
+                    pass
+
+            # 6. Clouds
+            if 'tcc' in ds:
+                try:
+                    try:
+                        val = ds['tcc'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                    except:
+                        val = ds['tcc'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    if not np.isnan(val):
+                        surface['clouds'] = round(float(val), 1)
+                except Exception:
+                    pass
+
+            # 7. Visibility
+            if 'vis' in ds:
+                try:
+                    try:
+                        val = ds['vis'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                    except:
+                        val = ds['vis'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    if not np.isnan(val):
+                        surface['visibility_km'] = round(float(val) / 1000.0, 1)
+                except Exception:
+                    pass
+
+        # Cleanup in-memory datasets
+        for ds in dss:
+            ds.close()
+
         return {
             "model": model,
             "lat": lat,
             "lon": lon,
+            "nearest_grid": nearest_grid,
+            "surface": surface,
             "sounding": sounding_points
         }
     except Exception as e:
@@ -209,34 +284,34 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
             else: step = 32
             
         # Open datasets using cfgrib filters
-        ds_2m = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'heightAboveGround', 'level': 2}})
-        ds_10m = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'heightAboveGround', 'level': 10}})
-        ds_surf = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'surface', 'stepType': 'instant'}})
+        ds_2m = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'heightAboveGround', 'level': 2}})
+        ds_10m = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'heightAboveGround', 'level': 10}})
+        ds_surf = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'surface', 'stepType': 'instant'}})
         
         # Try to open atmospheric, soil, cloud cover, CAPE/CIN, and VIS datasets
         try:
-            ds_atm = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 't'}})
+            ds_atm = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 't'}})
         except Exception:
             ds_atm = None
         try:
-            ds_soil = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'depthBelowLandLayer', 'shortName': 'st'}})
+            ds_soil = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'depthBelowLandLayer', 'shortName': 'st'}})
         except Exception:
             ds_soil = None
         try:
-            ds_cloud = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'atmosphere', 'stepType': 'instant'}})
+            ds_cloud = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'atmosphere', 'stepType': 'instant'}})
         except Exception:
             try:
-                ds_cloud = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'atmosphere'}})
+                ds_cloud = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'atmosphere'}})
             except Exception:
                 ds_cloud = None
         # CAPE / CIN — surface-based convective instability (J/kg)
         try:
-            ds_cape = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'surface', 'shortName': 'cape'}})
+            ds_cape = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'surface', 'shortName': 'cape'}})
         except Exception:
             ds_cape = None
         # VIS — surface visibility (metres)
         try:
-            ds_vis = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'surface', 'shortName': 'vis'}})
+            ds_vis = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'surface', 'shortName': 'vis'}})
         except Exception:
             ds_vis = None
         # Multi-level wind datasets for 3D layered streamlines
@@ -244,8 +319,8 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
         ds_u_ml = None
         ds_v_ml = None
         try:
-            ds_u_ml = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 'u'}})
-            ds_v_ml = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 'v'}})
+            ds_u_ml = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 'u'}})
+            ds_v_ml = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 'v'}})
         except Exception:
             pass
             

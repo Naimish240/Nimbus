@@ -85,6 +85,15 @@ def fetch_ifs_step(date_str, cycle, step):
     print(f"  Downloading {file_name} ...")
     try:
         urllib.request.urlretrieve(url, out_file)
+        
+        # Generate .idx file immediately for faster API reads
+        try:
+            import cfgrib
+            print(f"    Generating index for {out_file}...")
+            cfgrib.open_datasets(out_file)
+        except Exception as idx_e:
+            print(f"    Index generation failed (non-fatal): {idx_e}")
+            
         size_mb = os.path.getsize(out_file) / (1024 * 1024)
         print(f"    -> {size_mb:.1f} MB")
         return out_file

@@ -91,17 +91,8 @@ function buildPrecipCanvas(
     }
   }
 
-  // Fallback synthetic precipitation field around center if sparse points
-  if (points.length < 3) {
-    for (let i = 0; i < 16; i++) {
-      const angle = i * (Math.PI / 8);
-      const r = (0.2 + (i % 3) * 0.25) * 256;
-      const x = 256 + Math.cos(angle) * r;
-      const y = 256 + Math.sin(angle) * r;
-      const val = Math.max(0.1, (1 + Math.sin(i * 1.7)) * 2.5);
-      points.push({ x, y, val });
-    }
-  }
+  // No synthetic fallback — if there's no real precip data, canvas stays clear
+  if (points.length === 0) return canvas;
 
   for (const pt of points) {
     const val = pt.val;
@@ -147,10 +138,13 @@ function buildCloudCanopyCanvas(cloudCoverPct: number) {
   if (!ctx) return canvas;
 
   ctx.clearRect(0, 0, 1024, 1024);
-  const cloudAlpha = Math.min(0.92, (cloudCoverPct / 100) * 1.1);
-  if (cloudAlpha < 0.05) return canvas;
+  // Truly proportional: low cloud cover = very faint / no clouds
+  const fraction = Math.max(0, Math.min(1, cloudCoverPct / 100));
+  if (fraction < 0.03) return canvas; // < 3% → nothing at all
+  const cloudAlpha = fraction * 0.85;
 
-  const count = Math.round(35 + (cloudCoverPct / 100) * 85);
+  // Count scales from 0 at 0% to ~100 at 100%
+  const count = Math.round(fraction * 100);
 
   for (let i = 0; i < count; i++) {
     const x = Math.random() * 1024;
@@ -275,52 +269,52 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
   };
 
   // ── Build Photorealistic Atmospheric Cloud Layer ─────────────────────────────
-  const cloudCanopyEntityRef = useRef<any>(null);
+  const cloudCanopyLayerRef = useRef<any>(null);
 
   const buildClouds3D = (C: any, viewer: any) => {
     if (cloudCollectionRef.current) {
       try { viewer.scene.primitives.remove(cloudCollectionRef.current); } catch {}
       cloudCollectionRef.current = null;
     }
-    if (cloudCanopyEntityRef.current) {
-      try { viewer.entities.remove(cloudCanopyEntityRef.current); } catch {}
-      cloudCanopyEntityRef.current = null;
+    if (cloudCanopyLayerRef.current) {
+      try { viewer.imageryLayers.remove(cloudCanopyLayerRef.current, true); } catch {}
+      cloudCanopyLayerRef.current = null;
     }
     if (!togglesRef.current.clouds) return;
 
     const center = entryRef.current;
-    const cloudCoverPct = lw.current.clouds ?? 68;
+    const cloudCoverPct = lw.current.clouds ?? 0;
+    const fraction = Math.max(0, Math.min(1, cloudCoverPct / 100));
 
-    // 1. Photorealistic Sky Cloud Canopy (Elevated Layer at 2,200m altitude)
-    const canopyCanvas = buildCloudCanopyCanvas(cloudCoverPct);
-    const radiusDeg = 0.45;
-    const minLon = center.lon - radiusDeg;
-    const maxLon = center.lon + radiusDeg;
-    const minLat = center.lat - radiusDeg;
-    const maxLat = center.lat + radiusDeg;
+    // 1. Cloud Canopy as an imagery layer (properly supports per-pixel alpha)
+    //    Layer alpha is directly proportional to cldfra so low cloud = translucent,
+    //    high cloud = more opaque.
+    if (fraction >= 0.03) {
+      const canopyCanvas = buildCloudCanopyCanvas(cloudCoverPct);
+      const radiusDeg = 0.45;
+      const minLon = center.lon - radiusDeg;
+      const maxLon = center.lon + radiusDeg;
+      const minLat = center.lat - radiusDeg;
+      const maxLat = center.lat + radiusDeg;
 
-    cloudCanopyEntityRef.current = viewer.entities.add({
-      polygon: {
-        hierarchy: C.Cartesian3.fromDegreesArrayHeights([
-          minLon, minLat, 2200,
-          maxLon, minLat, 2200,
-          maxLon, maxLat, 2200,
-          minLon, maxLat, 2200,
-        ]),
-        material: new C.ImageMaterialProperty({
-          image: canopyCanvas.toDataURL("image/png"),
-          transparent: true,
-        }),
-        height: 2200,
-        heightReference: C.HeightReference.NONE,
-      },
-    });
+      const provider = new C.SingleTileImageryProvider({
+        url: canopyCanvas.toDataURL("image/png"),
+        rectangle: C.Rectangle.fromDegrees(minLon, minLat, maxLon, maxLat),
+      });
+
+      const layer = viewer.imageryLayers.addImageryProvider(provider);
+      // Alpha scales with cloud fraction: 5% cloud → very faint, 100% → 0.7 max
+      layer.alpha = Math.min(0.7, fraction * 0.75);
+      cloudCanopyLayerRef.current = layer;
+    }
 
     // 2. Volumetric 3D Cloud Collection (Lower Atmosphere 900m - 1,500m)
     const clouds = new C.CloudCollection();
     cloudCollectionRef.current = clouds;
 
-    const count = Math.round(15 + (cloudCoverPct / 100) * 30);
+    // Truly proportional: 0% cloud → 0 puffs, 100% → 45 puffs
+    const count = Math.round(fraction * 45);
+    if (count === 0) { viewer.scene.primitives.add(clouds); return; }
 
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
@@ -329,12 +323,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       const lat = center.lat + Math.sin(angle) * dist;
       const alt = 900 + (i % 3) * 350 + Math.random() * 300;
 
-      // Scale to massive atmospheric dimensions (4 km x 2.5 km)
       clouds.add({
         position: C.Cartesian3.fromDegrees(lon, lat, alt),
         scale: new C.Cartesian2(4200 + Math.random() * 3800, 2400 + Math.random() * 2000),
         maximumSize: new C.Cartesian3(9000, 5000, 2200),
-        slice: -1.0, // Full volumetric cloud puff without noise truncation
+        slice: -1.0,
         brightness: 0.88 + Math.random() * 0.1,
       });
     }
@@ -452,12 +445,13 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     layer.alpha = heatmapIntensity;
     rainHeatmapLayerRef.current = layer;
 
-    // 3. Animated 3D Falling Rain Streaks (Dropping from Cloud Canopy to Ground)
-    const count = 220;
+    // 3. Animated 3D Falling Rain Streaks — scale count by actual precip rate
+    // Under 0.5 mm/h → 0 streaks.  At 2 mm/h → ~80.  At 10+ mm/h → 220 (cap).
+    const avgPrecip = lw.current.precip ?? 0;
+    const count = avgPrecip < 0.5 ? 0 : Math.round(Math.min(220, avgPrecip * 40));
     for (let n = 0; n < count; n++) {
       const angle = n * 2.399;
-      // Scatter rain streaks around the focal center (radius up to 0.22 deg)
-      const r = Math.sqrt((n + 1) / count) * 0.22;
+      const r = Math.sqrt((n + 1) / Math.max(1, count)) * 0.22;
       const streakLon = center.lon + Math.cos(angle) * r;
       const streakLat = center.lat + Math.sin(angle) * r;
 
@@ -468,7 +462,6 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       const streakEntity = viewer.entities.add({
         polyline: {
           positions: new C.CallbackProperty(() => {
-            const rate = Math.max(0.6, lw.current.precip ?? 0.6);
             const t = ((performance.now() / 1000) * fallSpeed + seed) % 1.0;
             const topH = 2200;
             const yTop = topH * (1 - t);
@@ -641,6 +634,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       ctrl.inertiaZoom = 0.75;
 
       // Terrain & OSM Buildings
+      viewer.scene.globe.depthTestAgainstTerrain = true;
       C.ArcGISTiledElevationTerrainProvider.fromUrl(TERRAIN_URL)
         .then((t: any) => { if (!viewer.isDestroyed?.()) viewer.terrainProvider = t; })
         .catch(() => {});

@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } from "react";
 import {
   Compass, Map, Settings, Play, Pause, Search, Navigation, Eye, Wind, Cloud, CloudRain,
-  Globe, Crosshair, Layers, ChevronRight, BarChart2
+  Globe, Crosshair, Layers, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Plus, Minus, BarChart2
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,6 +45,7 @@ function AtmosphericFinder() {
   const [azimuth, setAzimuth] = useState(20);
   const [tilt, setTilt] = useState(-25);
   const [view, setView] = useState<"2d" | "3d">("2d");
+  const [bottomPage, setBottomPage] = useState<0 | 1>(0); // 0 = timeline, 1 = camera
   const [searchQuery, setSearchQuery] = useState("");
 
   const [selectedProfile, setSelectedProfile] = useState<{ lat: number; lon: number } | null>(null);
@@ -86,27 +87,34 @@ function AtmosphericFinder() {
     return () => clearInterval(interval);
   }, [isPlaying]);
 
-  const [soundingData, setSoundingData] = useState<SoundingPoint[] | null>(null);
+  const [profileData, setProfileData] = useState<any | null>(null);
 
   useEffect(() => {
     if (!selectedProfile) {
-      setSoundingData(null);
+      setProfileData(null);
       return;
     }
     const targetTimeStr = currentTime.toISOString();
-    const url = `http://localhost:8000/forecasts/${forecastModel}/profile?lat=${selectedProfile.lat}&lon=${selectedProfile.lon}&target_time=${encodeURIComponent(targetTimeStr)}`;
+    const API_BASE_URL = import.meta.env.VITE_API_URL || "http://192.168.1.4:8000";
+    const url = `${API_BASE_URL}/forecasts/${forecastModel}/profile?lat=${selectedProfile.lat}&lon=${selectedProfile.lon}&target_time=${encodeURIComponent(targetTimeStr)}`;
     fetch(url)
       .then((res) => {
         if (!res.ok) throw new Error("Profile error");
         return res.json();
       })
-      .then((data) => setSoundingData(data.sounding))
+      .then((data) => setProfileData(data))
       .catch((err) => console.error("Profile API error:", err));
   }, [selectedProfile, forecastModel, hour, currentTime]);
 
   useEffect(() => {
+    let cancelled = false;
+    // Snapshot the bounds at request time so we can detect staleness
+    const requestBounds = mapBounds;
+    const requestZoom = mapZoom;
+
     const targetTimeStr = currentTime.toISOString();
-    let url = `http://localhost:8000/forecasts/${forecastModel}/global?target_time=${encodeURIComponent(targetTimeStr)}`;
+    const API_BASE_URL = import.meta.env.VITE_API_URL || "http://192.168.1.4:8000";
+    let url = `${API_BASE_URL}/forecasts/${forecastModel}/global?target_time=${encodeURIComponent(targetTimeStr)}`;
     if (mapBounds && mapZoom !== null) {
       url += `&min_lat=${mapBounds.min_lat}&max_lat=${mapBounds.max_lat}&min_lon=${mapBounds.min_lon}&max_lon=${mapBounds.max_lon}&zoom=${mapZoom}`;
     }
@@ -119,12 +127,16 @@ function AtmosphericFinder() {
         return res.json();
       })
       .then((data) => {
+        // Discard stale response if bounds changed while we were fetching
+        if (cancelled) return;
         setForecastData(data.data);
         if (data.wind_levels) setWindLevels(data.wind_levels);
         if (data.lats) setGridLats(data.lats);
         if (data.lons) setGridLons(data.lons);
       })
       .catch((err) => console.error("Forecast API error:", err));
+
+    return () => { cancelled = true; };
   }, [forecastModel, hour, currentTime, mapBounds, mapZoom, windLevel]);
 
   const [heatmapIntensity, setHeatmapIntensity] = useState<number>(0.50);
@@ -144,19 +156,7 @@ function AtmosphericFinder() {
     }
   };
 
-  const nearestData = useMemo(() => {
-    if (!forecastData || forecastData.length === 0) return null;
-    let minDist = Infinity;
-    let closest = null;
-    for (const pt of forecastData) {
-      const d = Math.hypot(pt.lon - location.lon, pt.lat - location.lat);
-      if (d < minDist) {
-        minDist = d;
-        closest = pt;
-      }
-    }
-    return closest;
-  }, [location, forecastData]);
+
 
   const timeText = currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const dateText = currentTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
@@ -206,41 +206,65 @@ function AtmosphericFinder() {
       <div className="atmosphere-vignette pointer-events-none absolute inset-0" />
 
       {/* ── TOP HEADER BAR ─────────────────────────────────────────────────── */}
-      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between p-4 sm:p-6">
-        <div className="glass-pill pointer-events-auto flex items-center gap-3 px-4 py-2 text-foreground shadow-2xl">
-          <span className="text-primary"><Compass className="h-5 w-5" /></span>
-          <div>
-            <h1 className="text-sm font-bold tracking-wide">Nimbus</h1>
-            <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">
-              {location.lat.toFixed(2)}°N · {location.lon.toFixed(2)}°E
-            </p>
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col sm:flex-row items-start justify-between p-4 sm:p-6 gap-4">
+        <div className="flex w-full sm:w-auto justify-between items-start">
+          <div className="glass-pill pointer-events-auto flex items-center gap-3 px-4 py-2 text-foreground shadow-2xl">
+            <span className="text-primary"><Compass className="h-5 w-5" /></span>
+            <div>
+              <h1 className="text-sm font-bold tracking-wide">Nimbus</h1>
+              <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">
+                {location.lat.toFixed(2)}°N · {location.lon.toFixed(2)}°E
+              </p>
+            </div>
+          </div>
+          <div className="flex sm:hidden pointer-events-auto gap-2">
+            <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center">
+              <Settings className="h-4 w-4" />
+            </Link>
+            <Button className="glass-pill px-3 py-2 text-xs font-medium" variant="ghost" type="button" onClick={() => setView(view === "3d" ? "2d" : "3d")}>
+              {view === "3d" ? <Map className="h-4 w-4" /> : <Globe className="h-4 w-4" />}
+            </Button>
           </div>
         </div>
 
         {/* Header Right Actions */}
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 justify-end w-full sm:w-auto">
           {/* Layer Toggle Bar */}
           {view === "3d" && (
-            <div className="glass-pill flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono">
+            <div className="glass-pill flex flex-wrap justify-center sm:justify-start items-center gap-2 sm:gap-1.5 px-3 py-1.5 text-xs font-mono w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => toggleLayer("clouds")}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.clouds ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
               >
-                <Cloud className="h-3.5 w-3.5" /> Clouds
+                <Cloud className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Clouds</span>
               </button>
               <button
                 type="button"
                 onClick={() => toggleLayer("rain")}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.rain ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
               >
-                <CloudRain className="h-3.5 w-3.5" /> Rain Radar
+                <CloudRain className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Rain</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleLayer("wind")}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.wind ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <Wind className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Wind</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleLayer("visibility")}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.visibility ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <Eye className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Vis</span>
               </button>
 
               {/* Radar Heatmap Intensity Slider */}
               {layerToggles.rain && (
-                <div className="flex items-center gap-1.5 border-l border-r border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground">
-                  <span>Radar Intensity:</span>
+                <div className="flex items-center gap-1.5 sm:border-l sm:border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground w-full sm:w-auto justify-center mt-1 sm:mt-0">
+                  <span className="hidden sm:inline">Radar:</span>
                   <input
                     type="range"
                     min="0.1"
@@ -248,36 +272,23 @@ function AtmosphericFinder() {
                     step="0.05"
                     value={heatmapIntensity}
                     onChange={(e) => setHeatmapIntensity(Number(e.target.value))}
-                    className="w-16 accent-primary cursor-pointer h-1.5 rounded bg-foreground/20"
+                    className="w-24 sm:w-20 accent-primary cursor-pointer h-1.5 rounded bg-foreground/20"
                   />
                   <span className="font-bold text-foreground w-7">{Math.round(heatmapIntensity * 100)}%</span>
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={() => toggleLayer("wind")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.wind ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                <Wind className="h-3.5 w-3.5" /> Wind Vectors
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleLayer("visibility")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.visibility ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                <Eye className="h-3.5 w-3.5" /> Visibility
-              </button>
             </div>
           )}
 
-          <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center">
-            <Settings className="h-4 w-4" />
-          </Link>
-          <Button className="glass-pill px-4 py-2 text-xs font-medium" variant="ghost" type="button" onClick={() => setView(view === "3d" ? "2d" : "3d")}>
-            {view === "3d" ? <Map className="mr-2 h-4 w-4" /> : <Globe className="mr-2 h-4 w-4" />}
-            {view === "3d" ? "MAP VIEW" : "3D GLOBE"}
-          </Button>
+          <div className="hidden sm:flex items-center gap-2">
+            <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center">
+              <Settings className="h-4 w-4" />
+            </Link>
+            <Button className="glass-pill px-4 py-2 text-xs font-medium" variant="ghost" type="button" onClick={() => setView(view === "3d" ? "2d" : "3d")}>
+              {view === "3d" ? <Map className="mr-2 h-4 w-4" /> : <Globe className="mr-2 h-4 w-4" />}
+              {view === "3d" ? "MAP VIEW" : "3D GLOBE"}
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -287,10 +298,18 @@ function AtmosphericFinder() {
           <div className="flex h-full flex-col p-6 overflow-y-auto space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-border/40 shrink-0">
               <div>
-                <h2 className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Location Profile</h2>
+                <h2 className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Selected Location</h2>
                 <p className="font-mono text-xs font-bold text-foreground mt-0.5">
-                  {selectedProfile.lat.toFixed(2)}°N, {selectedProfile.lon.toFixed(2)}°E
+                  {selectedProfile.lat.toFixed(4)}°N, {selectedProfile.lon.toFixed(4)}°E
                 </p>
+                {profileData?.nearest_grid && (
+                  <>
+                    <h2 className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground mt-2">Nearest Grid Point</h2>
+                    <p className="font-mono text-[10px] font-medium text-foreground/70">
+                      {profileData.nearest_grid.lat.toFixed(4)}°N, {profileData.nearest_grid.lon.toFixed(4)}°E
+                    </p>
+                  </>
+                )}
               </div>
               <button type="button" onClick={() => setSelectedProfile(null)} className="rounded-lg p-1.5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground transition-colors">
                 <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12" /></svg>
@@ -311,24 +330,24 @@ function AtmosphericFinder() {
               </Button>
             )}
 
-            {/* Weather Metrics Summary */}
-            {nearestData && (
+            {/* Weather Metrics Summary (Exact point interpolation) */}
+            {profileData?.surface && (
               <div className="rounded-xl border border-border/50 bg-foreground/5 p-3 font-mono text-xs space-y-2">
                 <div className="flex justify-between text-muted-foreground text-[10px] uppercase">
                   <span>Surface Temp</span>
-                  <span className="font-bold text-foreground">{nearestData.t2m ?? "--"}°C</span>
+                  <span className="font-bold text-foreground">{profileData.surface.t2m ?? "--"}°C</span>
                 </div>
                 <div className="flex justify-between text-muted-foreground text-[10px] uppercase">
                   <span>Wind Speed</span>
-                  <span className="font-bold text-foreground">{nearestData.u10 ? `${Math.round(Math.hypot(nearestData.u10, nearestData.v10 || 0) * 3.6)} km/h` : "--"}</span>
+                  <span className="font-bold text-foreground">{profileData.surface.u10 !== undefined ? `${Math.round(Math.hypot(profileData.surface.u10, profileData.surface.v10 || 0) * 3.6)} km/h` : "--"}</span>
                 </div>
                 <div className="flex justify-between text-muted-foreground text-[10px] uppercase">
                   <span>Cloud Cover</span>
-                  <span className="font-bold text-foreground">{nearestData.clouds ?? 0}%</span>
+                  <span className="font-bold text-foreground">{profileData.surface.clouds ?? 0}%</span>
                 </div>
                 <div className="flex justify-between text-muted-foreground text-[10px] uppercase">
                   <span>Precipitation</span>
-                  <span className="font-bold text-sky-400">{nearestData.precip ?? 0} mm/h</span>
+                  <span className="font-bold text-sky-400">{profileData.surface.precip ?? 0} mm/h</span>
                 </div>
               </div>
             )}
@@ -336,9 +355,9 @@ function AtmosphericFinder() {
             {/* Vertical Sounding Chart */}
             <div className="pt-2 flex flex-col flex-1 min-h-0">
               <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground block mb-2 shrink-0">Vertical Sounding</span>
-              {soundingData && soundingData.length > 0 ? (
+              {profileData?.sounding && profileData.sounding.length > 0 ? (
                 <div className="flex-1 min-h-0 relative">
-                  <SoundingChart sounding={soundingData} />
+                  <SoundingChart sounding={profileData.sounding} />
                 </div>
               ) : (
                 <div className="flex-1 flex items-center justify-center rounded-xl border border-dashed border-border/60 bg-foreground/5 min-h-[12rem]">
@@ -350,55 +369,121 @@ function AtmosphericFinder() {
         )}
       </aside>
 
-      {/* ── BOTTOM TIMELINE SHEET & COLOR LEGEND ──────────────────────────── */}
+      {/* ── BOTTOM SHEET: SWIPEABLE PAGES (Timeline | Camera) ───────── */}
       <section className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex flex-col items-center gap-3 px-4">
-        <div className="glass-sheet pointer-events-auto w-full max-w-xl rounded-3xl border border-border/60 p-5 shadow-2xl relative overflow-hidden backdrop-blur-2xl">
-          <div className="mb-3 flex items-center justify-between px-1">
-            <div className="flex items-center gap-3">
-              <div>
-                <Select value={forecastModel} onValueChange={setForecastModel}>
-                  <SelectTrigger className="h-auto border-none bg-transparent p-0 font-mono text-sm font-bold text-foreground focus:ring-0">
-                    <SelectValue placeholder="Model" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-panel/90 backdrop-blur-2xl border-border/60 text-foreground">
-                    <SelectItem value="gfs">GFS (0.25°)</SelectItem>
-                    <SelectItem value="ifs">IFS (0.4°)</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">Forecast Hours</p>
+        <div
+          className="glass-sheet pointer-events-auto w-full max-w-xl rounded-3xl border border-border/60 shadow-2xl relative overflow-hidden backdrop-blur-2xl"
+          onTouchStart={(e) => {
+            const t = e.touches[0];
+            if (t) (e.currentTarget as any)._swipeX = t.clientX;
+          }}
+          onTouchEnd={(e) => {
+            const startX = (e.currentTarget as any)._swipeX;
+            const endX = e.changedTouches[0]?.clientX;
+            if (startX == null || endX == null) return;
+            const dx = endX - startX;
+            if (view === "3d") {
+              if (dx < -50 && bottomPage === 0) setBottomPage(1);
+              if (dx > 50 && bottomPage === 1) setBottomPage(0);
+            }
+          }}
+        >
+          {/* Page indicator dots (only in 3D mode) */}
+          {view === "3d" && (
+            <div className="flex justify-center gap-1.5 pt-3 pb-1">
+              <button type="button" onClick={() => setBottomPage(0)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 0 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
+              <button type="button" onClick={() => setBottomPage(1)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 1 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
+            </div>
+          )}
+
+          {/* Sliding pages container */}
+          <div className="relative">
+            <div
+              className="flex transition-transform duration-400 ease-[cubic-bezier(0.32,0.72,0,1)]"
+              style={{ transform: view === "3d" ? `translateX(-${bottomPage * 100}%)` : "translateX(0)" }}
+            >
+              {/* PAGE 0: Timeline */}
+              <div className="w-full flex-shrink-0 p-5">
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <div className="flex items-center gap-3">
+                    <div>
+                      <Select value={forecastModel} onValueChange={setForecastModel}>
+                        <SelectTrigger className="h-auto border-none bg-transparent p-0 font-mono text-sm font-bold text-foreground focus:ring-0">
+                          <SelectValue placeholder="Model" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-panel/90 backdrop-blur-2xl border-border/60 text-foreground">
+                          <SelectItem value="gfs">GFS (0.25°)</SelectItem>
+                          <SelectItem value="ifs">IFS (0.4°)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">Forecast Hours</p>
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <span className="block text-[10px] text-muted-foreground uppercase">{dateText}</span>
+                    <span className="text-xl font-bold text-foreground">{timeText}</span>
+                  </div>
+                </div>
+                <div className="relative mt-2">
+                  <input
+                    type="range" min="0" max="24" step="1" value={hour}
+                    onChange={(e) => setHour(Number(e.target.value))}
+                    className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
+                  />
+                  <div className="mt-1 flex justify-between font-mono text-[9px] uppercase tracking-widest text-muted-foreground px-1">
+                    <span>Now</span><span>+6h</span><span>+12h</span><span>+18h</span><span>+24h</span>
+                  </div>
+                </div>
               </div>
-            </div>
 
-            <div className="text-right font-mono">
-              <span className="block text-[10px] text-muted-foreground uppercase">{dateText}</span>
-              <span className="text-xl font-bold text-foreground">{timeText}</span>
-            </div>
-          </div>
+              {/* PAGE 1: Camera Controls (only rendered in 3D) */}
+              {view === "3d" && (
+                <div className="w-full flex-shrink-0 p-5">
+                  <div className="flex items-center justify-between gap-6">
+                    {/* D-Pad */}
+                    <div className="flex flex-col items-center gap-0.5 flex-1">
+                      <span className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground mb-1">Pan & Tilt</span>
+                      <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setTilt(tilt + 5)}>
+                        <ChevronUp className="h-5 w-5" />
+                      </button>
+                      <div className="flex items-center gap-1">
+                        <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAzimuth(azimuth - 15)}>
+                          <ChevronLeft className="h-5 w-5" />
+                        </button>
+                        <div className="h-3 w-3 rounded-full bg-foreground/15 border border-foreground/10" />
+                        <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAzimuth(azimuth + 15)}>
+                          <ChevronRight className="h-5 w-5" />
+                        </button>
+                      </div>
+                      <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setTilt(tilt - 5)}>
+                        <ChevronDown className="h-5 w-5" />
+                      </button>
+                    </div>
 
-          {/* Timeline Slider */}
-          <div className="relative mt-2">
-            <input
-              type="range"
-              min="0"
-              max="24"
-              step="1"
-              value={hour}
-              onChange={(e) => setHour(Number(e.target.value))}
-              className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
-            />
-            <div className="mt-1 flex justify-between font-mono text-[9px] uppercase tracking-widest text-muted-foreground px-1">
-              <span>Now</span>
-              <span>+6h</span>
-              <span>+12h</span>
-              <span>+18h</span>
-              <span>+24h</span>
+                    {/* Divider */}
+                    <div className="h-20 w-px bg-border/60 flex-shrink-0" />
+
+                    {/* Altitude */}
+                    <div className="flex flex-col items-center gap-2 flex-1">
+                      <span className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground mb-1">Altitude</span>
+                      <button className="p-2.5 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAltitude(Math.max(300, altitude * 0.7))}>
+                        <Plus className="h-5 w-5" />
+                      </button>
+                      <div className="w-10 border-t border-border/60" />
+                      <button className="p-2.5 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAltitude(Math.min(300000, altitude * 1.4))}>
+                        <Minus className="h-5 w-5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* Bottom Weather Ramps Legend */}
         {view === "3d" && (
-          <div className="glass-pill pointer-events-auto flex items-center gap-6 px-5 py-2 text-[10px] font-mono text-muted-foreground shadow-xl">
+          <div className="glass-pill pointer-events-auto flex flex-wrap justify-center items-center gap-3 sm:gap-6 px-4 py-2 text-[10px] font-mono text-muted-foreground shadow-xl max-w-full">
             <div className="flex items-center gap-2">
               <span>Rain (mm/h)</span>
               <div className="h-2 w-20 rounded-full bg-gradient-to-r from-blue-500 via-emerald-400 via-yellow-400 to-red-500" />

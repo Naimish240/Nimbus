@@ -20,8 +20,8 @@ Nimbus fetches real-time NOAA GFS (Global Forecast System) models natively from 
 
 - **`frontend/`**: React + Vite client app (2D/3D map components, location profile sidebar, time slider).
 - **`backend/`**: FastAPI REST server providing `/forecasts/{model}/global` endpoints, dynamic GRIB data slicing, and WRF model integration routes.
-- **`processing/`**: GFS pipeline download scripts (`pipeline.py`) and Conda environment definitions (`environment.yml`).
-- **`data/GFS/`**: Local storage for downloaded `.grib2` forecast datasets.
+- **`backend/scripts/`**: Pipeline download scripts (e.g., `download_gfs.py`, `download_ifs.py`).
+- **`backend/data/`**: Local storage for downloaded `.grib2` forecast datasets.
 
 ---
 
@@ -29,35 +29,44 @@ Nimbus fetches real-time NOAA GFS (Global Forecast System) models natively from 
 
 ### 1. Prerequisites & Environment Setup
 
-Because `cfgrib` relies on native C libraries (`eccodes`), the backend and processing pipeline must run in a Conda environment (on Linux/macOS or via **WSL** on Windows).
+The backend and data processing pipeline rely on a standard Python virtual environment.
 
-#### Setting up the Conda Environment
+#### Setting up the Python Environment
 ```bash
 # Clone the repository
-git clone https://github.com/your-repo/sky-globe-3d.git
-cd sky-globe-3d
+git clone https://github.com/your-repo/nimbus.git
+cd nimbus
 
-# Create and activate the conda environment
-conda env create -f processing/environment.yml -n gfs-eval
-conda activate gfs-eval
+# Navigate to backend directory
+cd backend
+
+# Create and activate a Python virtual environment
+python -m venv env
+
+# On Windows:
+env\Scripts\activate
+# On macOS/Linux:
+source env/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
 ```
-
-*(Note for Windows users: If running on Windows, execute the Conda / Python commands inside **WSL (Ubuntu)**, e.g. `wsl -d Ubuntu`).*
 
 ---
 
-### 2. Processing Pipeline (`processing/`)
+### 2. Processing Pipeline (`backend/scripts/`)
 
-Run the data pipeline to fetch the latest 48-hour GFS forecast `.grib2` files from NOAA NOMADS:
+Run the data pipeline to fetch the latest GFS or IFS forecast `.grib2` files:
 
 ```bash
-# Activate Conda environment
-conda activate gfs-eval
+# Ensure your virtual environment is active in the backend directory
+# Run the fetch pipeline for GFS
+python scripts/download_gfs.py
 
-# Run the fetch pipeline
-python processing/pipeline.py
+# Alternatively, for IFS
+python scripts/download_ifs.py
 ```
-This downloads 49 GRIB2 timestamp files (`gfs_t00z_f000.grib2` through `f048.grib2`) directly into `data/GFS/`.
+This downloads GRIB2 files into `backend/data/`.
 
 ---
 
@@ -66,14 +75,11 @@ This downloads 49 GRIB2 timestamp files (`gfs_t00z_f000.grib2` through `f048.gri
 The FastAPI backend slices the GRIB2 datasets and serves data to the frontend.
 
 ```bash
-# Navigate to backend directory
+# Navigate to backend directory and ensure virtual environment is active
 cd backend
 
-# Activate Conda environment
-conda activate gfs-eval
-
-# Start the FastAPI dev server
-uvicorn main:app --reload --port 8000
+# Start the FastAPI dev server (accessible over the network)
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 - **API URL:** `http://localhost:8000`
 - **Docs:** `http://localhost:8000/docs`
@@ -98,12 +104,29 @@ npm run dev
 
 ---
 
+### 5. Running Over the Network
+
+To access the platform from other devices on your local network (e.g., a phone or tablet):
+
+1. **Find your computer's IP address** (e.g., `192.168.1.4`).
+2. **Configure the Frontend API Target:**
+   Create a `.env` file in the `frontend/` directory (you can copy `.env.example`) and set the `VITE_API_URL` to point to your computer's IP:
+   ```env
+   VITE_API_URL=http://192.168.1.4:8000
+   ```
+3. **Start the Frontend:** The `npm run dev` script already includes the `--host` flag, which automatically exposes the frontend server to your network.
+4. **Start the Backend:** Ensure you start the backend with the `--host 0.0.0.0` flag (as shown in Step 3). This tells Uvicorn to listen for external connections.
+
+You can now open `http://192.168.1.4:5173` on any device on your network!
+
+---
+
 ## Summary of Commands Quickstart
 
 | Service | Environment / Directory | Command |
 | :--- | :--- | :--- |
-| **Pipeline** | `conda activate gfs-eval`<br>`./` | `python processing/pipeline.py` |
-| **Backend** | `conda activate gfs-eval`<br>`./backend/` | `uvicorn main:app --reload --port 8000` |
+| **Pipeline** | `backend/env`<br>`./backend/` | `python scripts/download_gfs.py` |
+| **Backend** | `backend/env`<br>`./backend/` | `uvicorn main:app --host 0.0.0.0 --port 8000 --reload` |
 | **Frontend** | Node.js<br>`./frontend/` | `npm run dev` |
 
 ---
