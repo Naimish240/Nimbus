@@ -42,10 +42,30 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(forecasts.router)
 app.include_router(wrf.router)
 
+import os
+
+# Default origins for local development and Capacitor mobile apps
+origins = [
+    'http://localhost:5173', 
+    'http://localhost', 
+    'capacitor://localhost', 
+    'http://192.168.1.4:5173'
+]
+
+# Add any additional origins from environment variables (comma-separated)
+env_origins = os.getenv("ALLOWED_ORIGINS")
+if env_origins:
+    origins.extend([origin.strip() for origin in env_origins.split(",")])
+
+from utils.rate_limiter import IPRateLimitMiddleware
+
 # Middleware
+# Note: Middlewares are executed in reverse order of how they are added.
+# We add CORSMiddleware last so it runs first, before the rate limiter.
+app.add_middleware(IPRateLimitMiddleware, requests_per_minute=100)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=['http://localhost:5173', 'http://localhost', 'http://192.168.1.4:5173'],
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -131,6 +131,35 @@ You can now open `http://192.168.1.4:5173` on any device on your network!
 
 ---
 
+## Docker Deployment (Backend)
+
+You can easily deploy the backend API using Docker.
+
+```bash
+# 1. Navigate to the backend directory
+cd backend
+
+# 2. Build the Docker image
+docker build -t nimbus-backend .
+
+# 3. Run the container
+# This maps port 8000 on your host to port 8000 in the container.
+# If you need to add custom CORS origins (e.g., for a deployed web frontend), use the -e flag:
+docker run -d --name nimbus-api -p 8000:8000 -e ALLOWED_ORIGINS="https://my-frontend.com" nimbus-backend
+
+# Volume mapping for data persistence
+docker run -d --name nimbus-server \
+  -p 8000:8000 \
+  -v /path/on/your/server/data:/app/data \
+  -v /path/on/your/server/forecasts.db:/app/forecasts.db \
+  nimbus-backend
+
+```
+
+*(Note: Capacitor mobile apps will work out-of-the box without specifying `ALLOWED_ORIGINS` because `http://localhost` is already permitted by default.)*
+
+---
+
 ## Production Build
 
 To build the frontend for production:
@@ -139,3 +168,30 @@ To build the frontend for production:
 cd frontend
 npm run build
 ```
+
+---
+
+## Building the Android App
+
+Nimbus includes Capacitor for native Android deployment. To build the Android app:
+
+1. **Build the Frontend Web App:**
+   Make sure you have built the latest static files.
+   ```bash
+   cd frontend
+   npm run build
+   ```
+
+2. **Sync with Capacitor:**
+   This copies the built web assets into the Android project.
+   ```bash
+   npx cap sync android
+   ```
+
+3. **Open Android Studio:**
+   This command opens the generated Android project in Android Studio, where you can run it on an emulator or build an APK.
+   ```bash
+   npx cap open android
+   ```
+
+*(Note: Ensure you have Android Studio installed and configured on your system.)*
