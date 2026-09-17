@@ -1,0 +1,27 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nimbus-backend
+    restart: unless-stopped
+    ports:
+      - "8100:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DB_PATH=/app/data/forecasts.db
+      - WRF_RUN_PASSWORD=${WRF_RUN_PASSWORD:-supersecret_wrf_run_123}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,capacitor://localhost,http://192.168.1.4:5173,http://192.168.1.4:8000,null}
+    volumes:
+      # Persist forecast datasets and SQLite database
+      - ./data:/app/data
+      - ./logs:/app/logs
+      # Mount Docker socket so orchestrator can launch WRF simulation containers
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+

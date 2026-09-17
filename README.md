@@ -131,9 +131,24 @@ You can now open `http://192.168.1.4:5173` on any device on your network!
 
 ---
 
-## Docker Deployment (Backend)
+## Docker Compose Deployment (Backend)
 
-You can easily deploy the backend API using Docker.
+You can spin up the backend API, persist datasets/database, and enable health checks with a single command:
+
+```bash
+# From the project root:
+docker compose up --build -d
+
+# View logs:
+docker compose logs -f backend
+
+# Stop the backend:
+docker compose down
+```
+
+---
+
+## Manual Docker Build (Optional)
 
 ```bash
 # 1. Navigate to the backend directory
@@ -143,20 +158,12 @@ cd backend
 docker build -t nimbus-backend .
 
 # 3. Run the container
-# This maps port 8000 on your host to port 8000 in the container.
-# If you need to add custom CORS origins (e.g., for a deployed web frontend), use the -e flag:
-docker run -d --name nimbus-api -p 8000:8000 -e ALLOWED_ORIGINS="https://my-frontend.com" nimbus-backend
-
-# Volume mapping for data persistence
-docker run -d --name nimbus-server \
+docker run -d --name nimbus-backend \
   -p 8000:8000 \
-  -v /path/on/your/server/data:/app/data \
-  -v /path/on/your/server/forecasts.db:/app/forecasts.db \
+  -v ./data:/app/data \
+  -v ./logs:/app/logs \
   nimbus-backend
-
 ```
-
-*(Note: Capacitor mobile apps will work out-of-the box without specifying `ALLOWED_ORIGINS` because `http://localhost` is already permitted by default.)*
 
 ---
 

@@ -1,5 +1,7 @@
+import os
 import dotenv
 
-CONFIG = dotenv.dotenv_values('.env')
+dotenv.load_dotenv('.env')
 
-DB_PATH = CONFIG.get('DB_PATH', 'forecasts.db')
+CONFIG = os.environ
+DB_PATH = os.getenv('DB_PATH', 'forecasts.db')
