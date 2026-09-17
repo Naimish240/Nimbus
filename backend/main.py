@@ -46,10 +46,12 @@ import os
 
 # Default origins for local development and Capacitor mobile apps
 origins = [
-    'http://localhost:5173', 
-    'http://localhost', 
-    'capacitor://localhost', 
-    'http://192.168.1.4:5173'
+    'http://localhost:5173',
+    'http://localhost',
+    'capacitor://localhost',
+    'http://192.168.1.4:5173',
+    'http://192.168.1.4:8000',
+    'null',  # Android WebView may send Origin: null for local/capacitor assets
 ]
 
 # Add any additional origins from environment variables (comma-separated)
@@ -65,7 +67,7 @@ from utils.rate_limiter import IPRateLimitMiddleware
 app.add_middleware(IPRateLimitMiddleware, requests_per_minute=100)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origin_regex=r".*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

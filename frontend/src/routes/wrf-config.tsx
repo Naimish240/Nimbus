@@ -1,25 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { ChevronLeft, Lock, Send, Settings, CheckCircle2, AlertCircle } from "lucide-react";
-import { MapContainer, TileLayer, Marker, useMapEvents } from "react-leaflet";
+
+const WrfMap = lazy(() => import("../components/WrfMap"));
+import { getApiBaseUrl } from "@/lib/config";
 
 export const Route = createFileRoute("/wrf-config")({
   component: WrfConfigPage,
 });
 
-function LocationMarker({ position, setPosition }: { position: { lat: number; lon: number }, setPosition: (p: { lat: number; lon: number }) => void }) {
-  const map = useMapEvents({
-    click(e) {
-      setPosition({ lat: e.latlng.lat, lon: e.latlng.lng });
-    },
-  });
-
-  return position === null ? null : (
-    <Marker position={[position.lat, position.lon]} />
-  );
-}
-
 function WrfConfigPage() {
+  const [isMounted, setIsMounted] = useState(false);
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
   const [center, setCenter] = useState({ lat: 40.7128, lon: -74.0060 });
   const [seedModel, setSeedModel] = useState("gfs");
   const [physicsSuite, setPhysicsSuite] = useState("CONUS");
@@ -50,8 +45,8 @@ function WrfConfigPage() {
     setMessage("");
 
     try {
-      const API_BASE_URL = import.meta.env["VITE_API_URL"] || "http://192.168.1.4:8000";
-      const res = await fetch(`${API_BASE_URL}/wrf/submit`, {
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/wrf/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -116,13 +111,21 @@ function WrfConfigPage() {
               <p className="text-xs text-muted-foreground font-mono">Click the map to select the center of your domain.</p>
 
               <div className="relative flex-grow min-h-[300px] rounded-xl overflow-hidden border border-border/60 shadow-inner">
-                <MapContainer center={[center.lat, center.lon]} zoom={4} className="h-full w-full absolute inset-0">
-                  <TileLayer
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                  />
-                  <LocationMarker position={center} setPosition={setCenter} />
-                </MapContainer>
+                {isMounted ? (
+                  <Suspense
+                    fallback={
+                      <div className="h-full w-full flex items-center justify-center text-muted-foreground font-mono text-xs">
+                        Loading map...
+                      </div>
+                    }
+                  >
+                    <WrfMap center={center} setCenter={setCenter} />
+                  </Suspense>
+                ) : (
+                  <div className="h-full w-full flex items-center justify-center text-muted-foreground font-mono text-xs">
+                    Loading map...
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-between items-center text-xs font-mono text-foreground bg-black/20 p-3 rounded-xl border border-border/50 mt-2 backdrop-blur-sm">

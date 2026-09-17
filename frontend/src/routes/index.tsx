@@ -3,7 +3,7 @@ import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } fro
 import {
   Compass, Map, Settings, Play, Pause, Search, Navigation, Eye, Wind, Cloud, CloudRain,
   Globe, Crosshair, Layers, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Plus, Minus, BarChart2,
-  Thermometer, Droplets
+  Thermometer, Droplets, Activity
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,6 +17,7 @@ import type { LayerToggles, WeatherFeature, WeatherGlobeHandle } from "@/compone
 import type { WeatherLayer } from "@/components/WeatherMap2D";
 
 import SoundingChart, { SoundingPoint } from "@/components/SoundingChart";
+import { getApiBaseUrl } from "@/lib/config";
 
 const WeatherGlobe = lazy(() => import("@/components/WeatherGlobe"));
 const WeatherMap2D = lazy(() => import("@/components/WeatherMap2D"));
@@ -104,8 +105,8 @@ function AtmosphericFinder() {
       return;
     }
     const targetTimeStr = currentTime.toISOString();
-    const API_BASE_URL = import.meta.env.VITE_API_URL || "http://192.168.1.4:8000";
-    const url = `${API_BASE_URL}/forecasts/${forecastModel}/profile?lat=${selectedProfile.lat}&lon=${selectedProfile.lon}&target_time=${encodeURIComponent(targetTimeStr)}`;
+    const baseUrl = getApiBaseUrl();
+    const url = `${baseUrl}/forecasts/${forecastModel}/profile?lat=${selectedProfile.lat}&lon=${selectedProfile.lon}&target_time=${encodeURIComponent(targetTimeStr)}`;
     fetch(url)
       .then((res) => {
         if (!res.ok) throw new Error("Profile error");
@@ -122,8 +123,8 @@ function AtmosphericFinder() {
     const requestZoom = mapZoom;
 
     const targetTimeStr = currentTime.toISOString();
-    const API_BASE_URL = import.meta.env.VITE_API_URL || "http://192.168.1.4:8000";
-    let url = `${API_BASE_URL}/forecasts/${forecastModel}/global?target_time=${encodeURIComponent(targetTimeStr)}`;
+    const baseUrl = getApiBaseUrl();
+    let url = `${baseUrl}/forecasts/${forecastModel}/global?target_time=${encodeURIComponent(targetTimeStr)}`;
     if (mapBounds && mapZoom !== null) {
       url += `&min_lat=${mapBounds.min_lat}&max_lat=${mapBounds.max_lat}&min_lon=${mapBounds.min_lon}&max_lon=${mapBounds.max_lon}&zoom=${mapZoom}`;
     }
@@ -228,7 +229,10 @@ function AtmosphericFinder() {
             </div>
           </div>
           <div className="flex sm:hidden pointer-events-auto gap-2">
-            <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center">
+            <Link to="/debug" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center" title="Network Diagnostics">
+              <Activity className="h-4 w-4" />
+            </Link>
+            <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center" title="WRF Configuration">
               <Settings className="h-4 w-4" />
             </Link>
             <Button className="glass-pill px-3 py-2 text-xs font-medium" variant="ghost" type="button" onClick={() => setView(view === "3d" ? "2d" : "3d")}>
@@ -241,7 +245,10 @@ function AtmosphericFinder() {
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 justify-end w-full sm:w-auto">
 
           <div className="hidden sm:flex items-center gap-2">
-            <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center">
+            <Link to="/debug" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center" title="Network Diagnostics">
+              <Activity className="h-4 w-4 mr-1.5" /> Diagnostics
+            </Link>
+            <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center" title="WRF Configuration">
               <Settings className="h-4 w-4" />
             </Link>
           </div>
@@ -343,22 +350,7 @@ function AtmosphericFinder() {
             <ChevronLeft className="h-6 w-6 text-white" />
           </button>
 
-          <div
-            className="glass-sheet pointer-events-auto w-full rounded-3xl border border-border/60 shadow-2xl relative overflow-hidden backdrop-blur-2xl flex-1"
-            onPointerDown={(e) => {
-              (e.currentTarget as any)._swipeX = e.clientX;
-            }}
-            onPointerUp={(e) => {
-              const startX = (e.currentTarget as any)._swipeX;
-              const endX = e.clientX;
-              if (startX == null || endX == null) return;
-              const dx = endX - startX;
-              const maxPage = view === "3d" ? 2 : 1;
-              if (dx < -50) setBottomPage(bottomPage === maxPage ? 0 : (bottomPage + 1) as 0 | 1 | 2);
-              if (dx > 50) setBottomPage(bottomPage === 0 ? maxPage : (bottomPage - 1) as 0 | 1 | 2);
-              (e.currentTarget as any)._swipeX = null;
-            }}
-          >
+          <div className="glass-sheet pointer-events-auto w-full rounded-3xl border border-border/60 shadow-2xl relative overflow-hidden backdrop-blur-2xl flex-1">
           {/* Page indicator dots */}
           <div className="flex justify-center gap-1.5 pt-3 pb-1">
             <button type="button" onClick={() => setBottomPage(0)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 0 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
