@@ -9,13 +9,14 @@ services:
       - "8100:8000"
     environment:
       - PYTHONUNBUFFERED=1
-      - DB_PATH=/app/data/forecasts.db
+      - DB_PATH=db/forecasts.db
       - WRF_RUN_PASSWORD=${WRF_RUN_PASSWORD:-supersecret_wrf_run_123}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,capacitor://localhost,http://192.168.1.4:5173,http://192.168.1.4:8000,null}
     volumes:
-      # Persist forecast datasets and SQLite database
+      # Persist forecast datasets and database
       - ./data:/app/data
       - ./logs:/app/logs
+      - nimbus_db:/app/db
       # Mount Docker socket so orchestrator can launch WRF simulation containers
       - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
@@ -25,3 +26,5 @@ services:
       retries: 3
       start_period: 15s
 
+volumes:
+  nimbus_db:

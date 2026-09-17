@@ -1,4 +1,7 @@
 import logging
+import glob
+import os
+import threading
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -33,6 +36,34 @@ def run_ifs_download():
         logger.error(f"Error during scheduled IFS download: {e}", exc_info=True)
 
 
+def _is_data_dir_empty(path: str) -> bool:
+    """Return True if *path* doesn't exist or contains no .grib2 files."""
+    if not os.path.isdir(path):
+        return True
+    return len(glob.glob(os.path.join(path, "*.grib2"))) == 0
+
+
+def _bootstrap_downloads():
+    """Trigger an immediate download for any model whose data dir is empty."""
+    gfs_dir = os.path.join(download_gfs.DATA_DIR, "GFS")
+    ifs_dir = download_ifs.IFS_DIR
+
+    need_gfs = _is_data_dir_empty(gfs_dir)
+    need_ifs = _is_data_dir_empty(ifs_dir)
+
+    if not need_gfs and not need_ifs:
+        logger.info("Bootstrap check: data directories are populated, skipping initial download.")
+        return
+
+    if need_gfs:
+        logger.info("Bootstrap: GFS data directory is empty — triggering initial download in background.")
+        threading.Thread(target=run_gfs_download, name="gfs-bootstrap", daemon=True).start()
+
+    if need_ifs:
+        logger.info("Bootstrap: IFS data directory is empty — triggering initial download in background.")
+        threading.Thread(target=run_ifs_download, name="ifs-bootstrap", daemon=True).start()
+
+
 def start_scheduler():
     """Configure and start the background download scheduler."""
     # GFS: 1 time/day at 05:30 UTC (2 hours post-dissemination)
@@ -58,9 +89,13 @@ def start_scheduler():
     for job in scheduler.get_jobs():
         logger.info(f"  Job: '{job.name}' | Next run at: {job.next_run_time}")
 
+    # Kick off an immediate download if data dirs are empty (e.g. fresh container)
+    _bootstrap_downloads()
+
 
 def stop_scheduler():
     """Stop the background scheduler."""
     if scheduler.running:
         scheduler.shutdown(wait=False)
         logger.info("Forecast Download Scheduler shut down.")
+

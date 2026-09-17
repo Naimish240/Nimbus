@@ -18,6 +18,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy backend source
 COPY . .
 
+# Ensure data and logs directories exist
+RUN mkdir -p /app/data /app/logs
+
 # Expose API port
 EXPOSE 8000
 

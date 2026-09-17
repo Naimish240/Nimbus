@@ -158,12 +158,20 @@ cd backend
 docker build -t nimbus-backend .
 
 # 3. Run the container
-docker run -d --name nimbus-backend \
-  -p 8000:8000 \
+# This maps port 8000 on your host to port 8000 in the container.
+# If you need to add custom CORS origins (e.g., for a deployed web frontend), use the -e flag:
+docker run -d --name nimbus-api -p 8000:8000 -e ALLOWED_ORIGINS="https://my-frontend.com" nimbus-backend
+
+# Volume mapping for data persistence
+docker run -d --name nimbus-server \
+  -p 8100:8000 \
   -v ./data:/app/data \
-  -v ./logs:/app/logs \
+  -v ./forecasts.db:/app/forecasts.db \
   nimbus-backend
+
 ```
+
+*(Note: Capacitor mobile apps will work out-of-the box without specifying `ALLOWED_ORIGINS` because `http://localhost` is already permitted by default.)*
 
 ---
 
