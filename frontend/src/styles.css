@@ -38,34 +38,34 @@
 }
 
 :root {
-  --radius: 0.375rem;
-  --background: oklch(0.16 0.024 250);
-  --foreground: oklch(0.95 0.008 240);
-  --card: oklch(0.21 0.028 250);
-  --card-foreground: oklch(0.95 0.008 240);
-  --popover: oklch(0.19 0.026 250);
-  --popover-foreground: oklch(0.95 0.008 240);
-  --primary: oklch(0.78 0.15 195);
-  --primary-foreground: oklch(0.16 0.03 240);
-  --secondary: oklch(0.27 0.03 250);
-  --secondary-foreground: oklch(0.93 0.01 240);
-  --muted: oklch(0.25 0.026 250);
-  --muted-foreground: oklch(0.68 0.02 245);
-  --accent: oklch(0.79 0.16 65);
-  --accent-foreground: oklch(0.18 0.03 250);
-  --destructive: oklch(0.63 0.22 25);
-  --destructive-foreground: oklch(0.97 0.01 240);
-  --border: oklch(0.32 0.028 250);
-  --input: oklch(0.3 0.028 250);
-  --ring: oklch(0.78 0.15 195);
-  --panel: oklch(0.1 0.01 250 / 0.3);
-  --panel-foreground: oklch(0.95 0.008 240);
-  --grid-line: oklch(0.75 0.13 195 / 0.18);
+  --radius: 0.5rem;
+  --background: oklch(0.12 0.01 250);
+  --foreground: oklch(0.98 0 0);
+  --card: oklch(0.16 0.01 250);
+  --card-foreground: oklch(0.98 0 0);
+  --popover: oklch(0.16 0.01 250);
+  --popover-foreground: oklch(0.98 0 0);
+  --primary: oklch(0.98 0 0);
+  --primary-foreground: oklch(0.1 0 0);
+  --secondary: oklch(0.25 0.01 250);
+  --secondary-foreground: oklch(0.98 0 0);
+  --muted: oklch(0.25 0.01 250);
+  --muted-foreground: oklch(0.65 0 0);
+  --accent: oklch(0.25 0.01 250);
+  --accent-foreground: oklch(0.98 0 0);
+  --destructive: oklch(0.6 0.2 25);
+  --destructive-foreground: oklch(0.98 0 0);
+  --border: oklch(1 0 0 / 0.15);
+  --input: oklch(1 0 0 / 0.15);
+  --ring: oklch(1 0 0 / 0.4);
+  --panel: oklch(0 0 0 / 0.65);
+  --panel-foreground: oklch(0.98 0 0);
+  --grid-line: oklch(1 0 0 / 0.1);
 }
 
 .dark {
-  --background: oklch(0.16 0.024 250);
-  --foreground: oklch(0.95 0.008 240);
+  --background: oklch(0.12 0.01 250);
+  --foreground: oklch(0.98 0 0);
 }
 
 @layer base {
@@ -96,12 +96,12 @@
 
 @utility panel-surface {
   background-color: color-mix(in oklab, var(--panel) 75%, transparent);
-  backdrop-filter: blur(24px) saturate(1.6);
-  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  backdrop-filter: blur(32px) saturate(1.8);
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow:
-    0 1px 0 0 oklch(1 1 1 / 0.1) inset,
-    0 18px 40px -18px oklch(0 0 0 / 0.5);
+    0 1px 0 0 oklch(1 1 1 / 0.15) inset,
+    0 18px 40px -18px oklch(0 0 0 / 0.6);
   transition: all 0.4s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -116,10 +116,10 @@
 /* Cesium chrome cleanup */
 .cesium-widget-credits {
   font-size: 10px !important;
-  color: oklch(0.75 0.02 245) !important;
+  color: var(--muted-foreground) !important;
 }
 .cesium-widget-credits a {
-  color: oklch(0.78 0.12 195) !important;
+  color: var(--foreground) !important;
 }
 .cesium-performance-display {
   display: none !important;
@@ -143,7 +143,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 @utility atmosphere-vignette {
-  background: radial-gradient(circle at 50% 42%, transparent 35%, oklch(0.07 0.018 205 / 0.2) 68%, oklch(0.04 0.012 220 / 0.7) 100%);
+  background: radial-gradient(circle at 50% 42%, transparent 35%, oklch(0 0 0 / 0.3) 68%, oklch(0 0 0 / 0.8) 100%);
 }
 
 @utility instrument-icon {
@@ -176,11 +176,11 @@ input[type="range"]::-webkit-slider-thumb {
 @utility annotation {
   min-width: min(18rem, calc(100vw - 2rem));
   padding: 0.9rem 1rem;
-  border: 1px solid color-mix(in oklab, var(--primary) 34%, transparent);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--panel) 72%, transparent);
   box-shadow: 0 18px 50px -24px oklch(0 0 0 / 0.85);
-  backdrop-filter: blur(18px);
+  backdrop-filter: blur(24px) saturate(1.8);
   animation: fade-in 280ms ease-out;
 }
 
@@ -195,9 +195,9 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 @utility mode-button-active {
-  background: color-mix(in oklab, var(--primary) 18%, transparent);
+  background: color-mix(in oklab, var(--primary) 25%, transparent);
   color: var(--primary);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 32%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 @utility weather-readout {
@@ -237,12 +237,12 @@ input[type="range"]::-webkit-slider-thumb {
 
 @utility camera-console {
   width: min(29rem, calc(100vw - 1.5rem));
-  border: 1px solid color-mix(in oklab, var(--primary) 28%, var(--border));
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 0.55rem;
   background: color-mix(in oklab, var(--panel) 92%, transparent);
   box-shadow: 0 18px 42px -22px oklch(0 0 0 / 0.95);
-  backdrop-filter: blur(20px);
+  backdrop-filter: blur(32px) saturate(1.8);
   touch-action: none;
 }
 
@@ -300,12 +300,12 @@ input[type="range"]::-webkit-slider-thumb {
 @utility navigation-key {
   height: 2.65rem;
   width: 2.65rem;
-  border: 1px solid color-mix(in oklab, var(--primary) 30%, var(--border));
+  border: 1px solid var(--border);
   border-radius: 999px;
   background: color-mix(in oklab, var(--panel) 86%, transparent);
   color: var(--foreground);
   box-shadow: 0 10px 24px -16px oklch(0 0 0 / 0.9);
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(24px) saturate(1.8);
 }
 
 .navigation-key svg { height: 1rem; width: 1rem; }
@@ -333,12 +333,12 @@ input[type="range"]::-webkit-slider-thumb {
   width: 3.1rem;
   place-items: center;
   border-radius: 999px;
-  border: 1px solid color-mix(in oklab, var(--primary) 40%, transparent);
+  border: 1px solid var(--border);
   background: color-mix(in oklab, var(--panel) 82%, transparent);
   color: var(--primary);
   cursor: grab;
   touch-action: none;
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(24px) saturate(1.8);
   box-shadow: 0 14px 34px -18px oklch(0 0 0 / 0.9);
   transition: 160ms ease;
 }
@@ -409,7 +409,7 @@ input[type="range"]::-webkit-slider-thumb {
 @utility weather-layer-button-active {
   background: color-mix(in oklab, var(--primary) 17%, transparent);
   color: var(--primary);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--primary) 34%, transparent);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 @utility weather-layer-legend {
@@ -442,10 +442,10 @@ input[type="range"]::-webkit-slider-thumb {
 
 @utility glass-sheet {
   background: color-mix(in oklab, var(--panel) 80%, transparent);
-  backdrop-filter: blur(24px) saturate(1.6);
-  border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  backdrop-filter: blur(32px) saturate(1.8);
+  border-top: 1px solid var(--border);
   border-radius: 1.5rem 1.5rem 0 0;
-  box-shadow: 0 -10px 40px -10px oklch(0 0 0 / 0.4);
+  box-shadow: 0 -10px 40px -10px oklch(0 0 0 / 0.6);
   transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -454,25 +454,25 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: center;
   justify-content: center;
   background: color-mix(in oklab, var(--panel) 80%, transparent);
-  backdrop-filter: blur(24px) saturate(1.6);
-  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  backdrop-filter: blur(32px) saturate(1.8);
+  border: 1px solid var(--border);
   border-radius: 999px;
-  box-shadow: 0 8px 24px -8px oklch(0 0 0 / 0.5);
+  box-shadow: 0 8px 24px -8px oklch(0 0 0 / 0.6);
   transition: all 0.3s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @utility glass-pill {
   background: color-mix(in oklab, var(--panel) 80%, transparent);
-  backdrop-filter: blur(24px) saturate(1.6);
-  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  backdrop-filter: blur(32px) saturate(1.8);
+  border: 1px solid var(--border);
   border-radius: 999px;
-  box-shadow: 0 4px 12px -4px oklch(0 0 0 / 0.3);
+  box-shadow: 0 4px 12px -4px oklch(0 0 0 / 0.4);
 }
 
 @utility glass-tooltip {
   background: color-mix(in oklab, var(--panel) 85%, transparent);
-  backdrop-filter: blur(24px) saturate(1.6);
-  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  backdrop-filter: blur(32px) saturate(1.8);
+  border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: 0 12px 32px -12px oklch(0 0 0 / 0.6);
   transition: all 0.4s cubic-bezier(0.32, 0.72, 0, 1);
@@ -480,8 +480,8 @@ input[type="range"]::-webkit-slider-thumb {
 
 @utility glass-profile {
   background: color-mix(in oklab, var(--panel) 90%, transparent);
-  backdrop-filter: blur(24px) saturate(1.6);
-  border-left: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
-  box-shadow: -10px 0 40px -10px oklch(0 0 0 / 0.5);
+  backdrop-filter: blur(32px) saturate(1.8);
+  border-left: 1px solid var(--border);
+  box-shadow: -10px 0 40px -10px oklch(0 0 0 / 0.6);
   transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1);
 }

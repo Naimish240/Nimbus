@@ -2,7 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, useEffect } from "react";
 import {
   Compass, Map, Settings, Play, Pause, Search, Navigation, Eye, Wind, Cloud, CloudRain,
-  Globe, Crosshair, Layers, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Plus, Minus, BarChart2
+  Globe, Crosshair, Layers, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Plus, Minus, BarChart2,
+  Thermometer, Droplets
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { LayerToggles, WeatherFeature, WeatherGlobeHandle } from "@/components/WeatherGlobe";
+import type { WeatherLayer } from "@/components/WeatherMap2D";
 
 import SoundingChart, { SoundingPoint } from "@/components/SoundingChart";
 
@@ -45,7 +47,14 @@ function AtmosphericFinder() {
   const [azimuth, setAzimuth] = useState(20);
   const [tilt, setTilt] = useState(-25);
   const [view, setView] = useState<"2d" | "3d">("2d");
-  const [bottomPage, setBottomPage] = useState<0 | 1>(0); // 0 = timeline, 1 = camera
+  const [bottomPage, setBottomPage] = useState<0 | 1 | 2>(0); // 0 = timeline, 1 = camera, 2 = layers
+  const [map2DLayer, setMap2DLayer] = useState<WeatherLayer>("temperature");
+
+  useEffect(() => {
+    if (view === "2d" && bottomPage === 2) {
+      setBottomPage(1);
+    }
+  }, [view, bottomPage]);
   const [searchQuery, setSearchQuery] = useState("");
 
   const [selectedProfile, setSelectedProfile] = useState<{ lat: number; lon: number } | null>(null);
@@ -172,9 +181,10 @@ function AtmosphericFinder() {
             selectedProfile={selectedProfile}
             windLevel={windLevel}
             onWindLevelChange={setWindLevel}
+            layer={map2DLayer}
             onDropPoint={(pt) => { setLocation(pt); setView("3d"); }}
             onMapClick={(point) => setSelectedProfile((prev) => (prev ? null : point))}
-            registerResolver={() => {}}
+            registerResolver={() => { }}
             onBoundsChange={(bounds, zoom) => {
               setMapBounds(bounds);
               setMapZoom(zoom);
@@ -229,65 +239,11 @@ function AtmosphericFinder() {
 
         {/* Header Right Actions */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 justify-end w-full sm:w-auto">
-          {/* Layer Toggle Bar */}
-          {view === "3d" && (
-            <div className="glass-pill flex flex-wrap justify-center sm:justify-start items-center gap-2 sm:gap-1.5 px-3 py-1.5 text-xs font-mono w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => toggleLayer("clouds")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.clouds ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                <Cloud className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Clouds</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleLayer("rain")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.rain ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                <CloudRain className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Rain</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleLayer("wind")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.wind ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                <Wind className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Wind</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleLayer("visibility")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${layerToggles.visibility ? "bg-primary/20 text-primary font-bold" : "text-muted-foreground hover:text-foreground"}`}
-              >
-                <Eye className="h-4 w-4 sm:h-3.5 sm:w-3.5" /> <span className="hidden lg:inline">Vis</span>
-              </button>
-
-              {/* Radar Heatmap Intensity Slider */}
-              {layerToggles.rain && (
-                <div className="flex items-center gap-1.5 sm:border-l sm:border-border/60 px-2 py-0.5 text-[10px] text-muted-foreground w-full sm:w-auto justify-center mt-1 sm:mt-0">
-                  <span className="hidden sm:inline">Radar:</span>
-                  <input
-                    type="range"
-                    min="0.1"
-                    max="1.0"
-                    step="0.05"
-                    value={heatmapIntensity}
-                    onChange={(e) => setHeatmapIntensity(Number(e.target.value))}
-                    className="w-24 sm:w-20 accent-primary cursor-pointer h-1.5 rounded bg-foreground/20"
-                  />
-                  <span className="font-bold text-foreground w-7">{Math.round(heatmapIntensity * 100)}%</span>
-                </div>
-              )}
-            </div>
-          )}
 
           <div className="hidden sm:flex items-center gap-2">
             <Link to="/wrf-config" className="glass-pill px-3 py-2 text-xs font-medium text-foreground hover:text-primary transition-colors flex items-center">
               <Settings className="h-4 w-4" />
             </Link>
-            <Button className="glass-pill px-4 py-2 text-xs font-medium" variant="ghost" type="button" onClick={() => setView(view === "3d" ? "2d" : "3d")}>
-              {view === "3d" ? <Map className="mr-2 h-4 w-4" /> : <Globe className="mr-2 h-4 w-4" />}
-              {view === "3d" ? "MAP VIEW" : "3D GLOBE"}
-            </Button>
           </div>
         </div>
       </header>
@@ -353,7 +309,7 @@ function AtmosphericFinder() {
                 </div>
                 <div className="flex justify-between text-muted-foreground text-[10px] uppercase">
                   <span>Precipitation</span>
-                  <span className="font-bold text-sky-400">{profileData.surface.precip ?? 0} mm/h</span>
+                  <span className="font-bold text-foreground">{profileData.surface.precip ?? 0} mm/h</span>
                 </div>
               </div>
             )}
@@ -375,38 +331,48 @@ function AtmosphericFinder() {
         )}
       </aside>
 
-      {/* ── BOTTOM SHEET: SWIPEABLE PAGES (Timeline | Camera) ───────── */}
+      {/* ── BOTTOM SHEET: SWIPEABLE PAGES (Timeline | Camera | Layers) ───────── */}
       <section className="pointer-events-none absolute inset-x-0 bottom-6 z-20 flex flex-col items-center gap-3 px-4">
-        <div
-          className="glass-sheet pointer-events-auto w-full max-w-xl rounded-3xl border border-border/60 shadow-2xl relative overflow-hidden backdrop-blur-2xl"
-          onTouchStart={(e) => {
-            const t = e.touches[0];
-            if (t) (e.currentTarget as any)._swipeX = t.clientX;
-          }}
-          onTouchEnd={(e) => {
-            const startX = (e.currentTarget as any)._swipeX;
-            const endX = e.changedTouches[0]?.clientX;
-            if (startX == null || endX == null) return;
-            const dx = endX - startX;
-            if (view === "3d") {
-              if (dx < -50 && bottomPage === 0) setBottomPage(1);
-              if (dx > 50 && bottomPage === 1) setBottomPage(0);
-            }
-          }}
-        >
-          {/* Page indicator dots (only in 3D mode) */}
-          {view === "3d" && (
-            <div className="flex justify-center gap-1.5 pt-3 pb-1">
-              <button type="button" onClick={() => setBottomPage(0)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 0 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
-              <button type="button" onClick={() => setBottomPage(1)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 1 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
-            </div>
-          )}
+        <div className="relative w-full max-w-xl flex items-center gap-2 pointer-events-none">
+          {/* Left Navigation Arrow */}
+          <button
+            type="button"
+            onClick={() => setBottomPage(bottomPage === 0 ? (view === "3d" ? 2 : 1) : (bottomPage - 1) as 0|1|2)}
+            className="pointer-events-auto shrink-0 p-2 rounded-full glass-pill transition-opacity opacity-100 hover:bg-white/10"
+          >
+            <ChevronLeft className="h-6 w-6 text-white" />
+          </button>
+
+          <div
+            className="glass-sheet pointer-events-auto w-full rounded-3xl border border-border/60 shadow-2xl relative overflow-hidden backdrop-blur-2xl flex-1"
+            onPointerDown={(e) => {
+              (e.currentTarget as any)._swipeX = e.clientX;
+            }}
+            onPointerUp={(e) => {
+              const startX = (e.currentTarget as any)._swipeX;
+              const endX = e.clientX;
+              if (startX == null || endX == null) return;
+              const dx = endX - startX;
+              const maxPage = view === "3d" ? 2 : 1;
+              if (dx < -50) setBottomPage(bottomPage === maxPage ? 0 : (bottomPage + 1) as 0 | 1 | 2);
+              if (dx > 50) setBottomPage(bottomPage === 0 ? maxPage : (bottomPage - 1) as 0 | 1 | 2);
+              (e.currentTarget as any)._swipeX = null;
+            }}
+          >
+          {/* Page indicator dots */}
+          <div className="flex justify-center gap-1.5 pt-3 pb-1">
+            <button type="button" onClick={() => setBottomPage(0)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 0 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
+            <button type="button" onClick={() => setBottomPage(1)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 1 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
+            {view === "3d" && (
+              <button type="button" onClick={() => setBottomPage(2)} className={`h-1.5 rounded-full transition-all duration-300 ${bottomPage === 2 ? "w-5 bg-primary" : "w-1.5 bg-foreground/20 hover:bg-foreground/40"}`} />
+            )}
+          </div>
 
           {/* Sliding pages container */}
           <div className="relative">
             <div
               className="flex transition-transform duration-400 ease-[cubic-bezier(0.32,0.72,0,1)]"
-              style={{ transform: view === "3d" ? `translateX(-${bottomPage * 100}%)` : "translateX(0)" }}
+              style={{ transform: `translateX(-${bottomPage * 100}%)` }}
             >
               {/* PAGE 0: Timeline */}
               <div className="w-full flex-shrink-0 p-5">
@@ -462,7 +428,7 @@ function AtmosphericFinder() {
                         className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
                       />
                     </div>
-                    
+
                     {/* Tilt Slider */}
                     <div className="flex flex-col gap-2">
                       <div className="flex justify-between items-center text-[10px] text-muted-foreground uppercase font-mono tracking-widest">
@@ -487,7 +453,7 @@ function AtmosphericFinder() {
                         <span className="text-foreground font-bold">{Math.round(altitude)}m</span>
                       </div>
                       <input
-                        type="range" min="300" max="300000" step="100" value={Math.round(altitude)}
+                        type="range" min="300" max="10000" step="100" value={Math.round(altitude)}
                         onChange={(e) => {
                           const val = Number(e.target.value);
                           setAltitude(val);
@@ -499,8 +465,133 @@ function AtmosphericFinder() {
                   </div>
                 </div>
               )}
+
+              {/* PAGE 2: Layers (rendered in both 2D and 3D, becomes index 1 in 2D mode) */}
+              <div className="w-full flex-shrink-0 p-5 flex flex-col justify-center gap-5">
+                {view === "3d" ? (
+                  <div className="flex justify-center items-center gap-4 text-xs font-mono">
+                    <button
+                      type="button"
+                      onClick={() => toggleLayer("clouds")}
+                      className={`flex flex-col items-center gap-2 p-3 w-16 rounded-2xl transition-all ${layerToggles.clouds ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <Cloud className="h-6 w-6" /> <span>Clouds</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleLayer("rain")}
+                      className={`flex flex-col items-center gap-2 p-3 w-16 rounded-2xl transition-all ${layerToggles.rain ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <CloudRain className="h-6 w-6" /> <span>Rain</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleLayer("wind")}
+                      className={`flex flex-col items-center gap-2 p-3 w-16 rounded-2xl transition-all ${layerToggles.wind ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <Wind className="h-6 w-6" /> <span>Wind</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleLayer("visibility")}
+                      className={`flex flex-col items-center gap-2 p-3 w-16 rounded-2xl transition-all ${layerToggles.visibility ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <Eye className="h-6 w-6" /> <span>Vis</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex justify-center items-center gap-2 sm:gap-4 text-[10px] sm:text-xs font-mono">
+                    <button
+                      type="button"
+                      onClick={() => setMap2DLayer("temperature")}
+                      className={`flex flex-col items-center gap-2 p-3 w-14 sm:w-16 rounded-2xl transition-all ${map2DLayer === "temperature" ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <Thermometer className="h-5 w-5 sm:h-6 sm:w-6" /> <span className="truncate w-full text-center">Temp</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMap2DLayer("clouds")}
+                      className={`flex flex-col items-center gap-2 p-3 w-14 sm:w-16 rounded-2xl transition-all ${map2DLayer === "clouds" ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <Cloud className="h-5 w-5 sm:h-6 sm:w-6" /> <span className="truncate w-full text-center">Clouds</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMap2DLayer("humidity")}
+                      className={`flex flex-col items-center gap-2 p-3 w-14 sm:w-16 rounded-2xl transition-all ${map2DLayer === "humidity" ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <Droplets className="h-5 w-5 sm:h-6 sm:w-6" /> <span className="truncate w-full text-center">Humid</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMap2DLayer("precipitation")}
+                      className={`flex flex-col items-center gap-2 p-3 w-14 sm:w-16 rounded-2xl transition-all ${map2DLayer === "precipitation" ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <CloudRain className="h-5 w-5 sm:h-6 sm:w-6" /> <span className="truncate w-full text-center">Rain</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMap2DLayer("wind")}
+                      className={`flex flex-col items-center gap-2 p-3 w-14 sm:w-16 rounded-2xl transition-all ${map2DLayer === "wind" ? "bg-primary/20 text-primary border border-primary/30 shadow-[0_0_15px_rgba(255,255,255,0.1)]" : "bg-foreground/5 text-muted-foreground hover:bg-foreground/10 hover:text-foreground border border-transparent"}`}
+                    >
+                      <Wind className="h-5 w-5 sm:h-6 sm:w-6" /> <span className="truncate w-full text-center">Wind</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Radar Heatmap Intensity Slider for 3D Mode */}
+                {view === "3d" && layerToggles.rain && (
+                  <div className="flex flex-col gap-2 px-6 mt-2">
+                    <div className="flex justify-between items-center text-[10px] text-muted-foreground uppercase font-mono tracking-widest">
+                      <span>Radar Intensity</span>
+                      <span className="text-foreground font-bold">{Math.round(heatmapIntensity * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0.1"
+                      max="1.0"
+                      step="0.05"
+                      value={heatmapIntensity}
+                      onChange={(e) => setHeatmapIntensity(Number(e.target.value))}
+                      className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
+                    />
+                  </div>
+                )}
+                
+                {/* Wind Altitude Slider for 2D Mode */}
+                {view === "2d" && map2DLayer === "wind" && (
+                  <div className="flex flex-col gap-2 px-6 mt-2">
+                    <div className="flex justify-between items-center text-[10px] text-muted-foreground uppercase font-mono tracking-widest">
+                      <span>Altitude Level</span>
+                      <span className="text-foreground font-bold">{windLevel === 0 ? "Surface" : `${windLevel} hPa`}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="4"
+                      step="1"
+                      value={windLevel === 0 ? 0 : windLevel === 850 ? 1 : windLevel === 500 ? 2 : windLevel === 300 ? 3 : 4}
+                      onChange={(e) => {
+                         const val = Number(e.target.value);
+                         const levels = [0, 850, 500, 300, 200];
+                         setWindLevel(levels[val]);
+                      }}
+                      className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
+        </div>          
+          {/* Right Navigation Arrow */}
+          <button
+            type="button"
+            onClick={() => setBottomPage(bottomPage === (view === "3d" ? 2 : 1) ? 0 : (bottomPage + 1) as 0|1|2)}
+            className="pointer-events-auto shrink-0 p-2 rounded-full glass-pill transition-opacity opacity-100 hover:bg-white/10"
+          >
+            <ChevronRight className="h-6 w-6 text-white" />
+          </button>
         </div>
 
         {/* Bottom Weather Ramps Legend */}

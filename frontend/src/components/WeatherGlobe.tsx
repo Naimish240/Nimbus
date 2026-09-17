@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { loadCesium } from "@/lib/cesium-loader";
+import { X } from "lucide-react";
 
 export type LayerToggles = {
   clouds: boolean;
@@ -209,6 +210,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
 
   // Floating tooltip screen coordinates & data state
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number; show: boolean }>({ x: 0, y: 0, show: false });
+  const [tooltipMinimized, setTooltipMinimized] = useState(false);
   const [tooltipData, setTooltipData] = useState<{ rain: number; clouds: number; vis: number; windSpd: number; windDir: string }>({
     rain: 0.2, clouds: 68, vis: 12.4, windSpd: 8, windDir: "NE",
   });
@@ -559,7 +561,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     setNavigation: () => {},
     nudge: () => {},
     setAltitude: (meters) => {
-      cameraState.current.range = Math.max(300, Math.min(300000, meters));
+      cameraState.current.range = Math.max(300, Math.min(10000, meters));
       updateCameraLock();
     },
     setAzimuth: (degrees) => {
@@ -627,7 +629,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       ctrl.enableTilt = true;
       ctrl.enableZoom = true;
       ctrl.minimumZoomDistance = 300;
-      ctrl.maximumZoomDistance = 300000;
+      ctrl.maximumZoomDistance = 10000;
       ctrl.inertiaSpin = 0.82;
       ctrl.inertiaZoom = 0.75;
 
@@ -646,15 +648,15 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         position: C.Cartesian3.fromDegrees(s.lon, s.lat, 10),
         point: {
           pixelSize: 12,
-          color: C.Color.fromCssColorString("#38bdf8"),
-          outlineColor: C.Color.fromCssColorString("#ffffff"),
-          outlineWidth: 3,
+          color: C.Color.fromCssColorString("#ffffff"),
+          outlineColor: C.Color.fromCssColorString("#a3a3a3"),
+          outlineWidth: 2,
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
         ellipse: {
           semiMajorAxis: 350,
           semiMinorAxis: 350,
-          material: C.Color.fromCssColorString("#38bdf8").withAlpha(0.18),
+          material: C.Color.fromCssColorString("#ffffff").withAlpha(0.15),
           heightReference: C.HeightReference.CLAMP_TO_GROUND,
         },
       });
@@ -665,6 +667,13 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       // Screen space event handler: Left click sets new focal point
       handler = new C.ScreenSpaceEventHandler(viewer.scene.canvas);
       handler.setInputAction((click: any) => {
+        // If clicking the marker itself, just restore tooltip
+        const pickedObject = viewer.scene.pick(click.position);
+        if (pickedObject && pickedObject.id && pickedObject.id.id === "target-fpv-marker") {
+          setTooltipMinimized(false);
+          return;
+        }
+
         const ray = viewer.camera.getPickRay(click.position);
         const cart = ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
         if (!cart) return;
@@ -672,10 +681,18 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         const newLon = C.Math.toDegrees(pt.longitude);
         const newLat = C.Math.toDegrees(pt.latitude);
 
+        // Prevent micro-movements (less than ~1km) from triggering expensive rebuilds
+        const dist = Math.hypot(newLon - entryRef.current.lon, newLat - entryRef.current.lat);
+        if (dist < 0.01) {
+          setTooltipMinimized(false);
+          return;
+        }
+
         entryRef.current = { lon: newLon, lat: newLat };
         if (markerEntityRef.current) {
           markerEntityRef.current.position = cart;
         }
+        setTooltipMinimized(false);
 
         cbRef.current.onFeature(null);
         cbRef.current.onLocation({ lon: newLon, lat: newLat });
@@ -782,15 +799,38 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
           className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-[120%] transition-transform duration-75"
           style={{ left: tooltipPos.x, top: tooltipPos.y }}
         >
-          <div className="rounded-xl border border-sky-400/40 bg-slate-950/80 p-3 shadow-2xl backdrop-blur-md text-slate-100 min-w-[165px]">
-            <div className="flex items-center gap-1.5 border-b border-slate-700/60 pb-1.5 mb-2">
-              <span className="h-2 w-2 rounded-full bg-sky-400 animate-pulse" />
-              <span className="font-mono text-xs font-semibold tracking-wide text-sky-200 uppercase">Focal Location</span>
+          {tooltipMinimized ? (
+            <div className="flex flex-col items-center">
+              <button
+                type="button"
+                onClick={() => setTooltipMinimized(false)}
+                className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-black/60 backdrop-blur-xl shadow-xl hover:bg-black/80 transition-all hover:scale-110"
+                aria-label="Restore tooltip"
+              >
+                <div className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
+              </button>
+              <div className="mt-1 h-2 w-2 rotate-45 border-r border-b border-white/20 bg-black/60" />
             </div>
-            <div className="space-y-1 font-mono text-[11px]">
+          ) : (
+            <div className="pointer-events-auto rounded-xl border border-white/15 bg-black/60 p-3 shadow-2xl backdrop-blur-xl text-slate-100 min-w-[165px]">
+              <div className="flex items-center justify-between border-b border-white/10 pb-1.5 mb-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                  <span className="font-mono text-xs font-semibold tracking-wide text-white/80 uppercase">Focal Location</span>
+                </div>
+                <button 
+                  type="button" 
+                  onClick={() => setTooltipMinimized(true)}
+                  className="text-white/50 hover:text-white p-0.5 rounded-md transition-colors"
+                  aria-label="Minimize tooltip"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1 font-mono text-[11px]">
               <div className="flex justify-between gap-3 text-slate-300">
                 <span>🌧️ Rain:</span>
-                <span className="font-bold text-sky-400">{tooltipData.rain} mm/h</span>
+                <span className="font-bold text-white">{tooltipData.rain} mm/h</span>
               </div>
               <div className="flex justify-between gap-3 text-slate-300">
                 <span>☁️ Cloud Cover:</span>
@@ -804,10 +844,14 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
                 <span>💨 Wind:</span>
                 <span className="font-bold text-emerald-400">{tooltipData.windSpd} m/s {tooltipData.windDir}</span>
               </div>
+              </div>
             </div>
-          </div>
-          {/* Tooltip pointer arrow */}
-          <div className="mx-auto -mt-1 h-2 w-2 rotate-45 border-r border-b border-sky-400/40 bg-slate-950/80" />
+          )}
+          
+          {/* Tooltip pointer arrow for full view */}
+          {!tooltipMinimized && (
+            <div className="mx-auto -mt-1 h-2 w-2 rotate-45 border-r border-b border-white/15 bg-black/60" />
+          )}
         </div>
       )}
     </div>

@@ -11,6 +11,7 @@ type Props = {
   selectedProfile?: LatLon | null;
   windLevel?: number;
   onWindLevelChange?: (level: number) => void;
+  layer: WeatherLayer;
   onDropPoint: (point: LatLon) => void;
   onMapClick: (point: LatLon) => void;
   registerResolver: (resolve: ((x: number, y: number) => LatLon) | null) => void;
@@ -246,7 +247,7 @@ interface StreamlineParticle {
   width: number;
 }
 
-export default function WeatherMap2D({ center, hour, forecastData, selectedProfile, windLevel = 0, onWindLevelChange, onDropPoint, onMapClick, registerResolver, onBoundsChange }: Props) {
+export default function WeatherMap2D({ center, hour, forecastData, selectedProfile, windLevel = 0, onWindLevelChange, layer, onDropPoint, onMapClick, registerResolver, onBoundsChange }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fieldCanvasRef = useRef<HTMLCanvasElement>(null);
   const windCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -255,10 +256,9 @@ export default function WeatherMap2D({ center, hour, forecastData, selectedProfi
   const drawRef = useRef<(() => void) | null>(null);
   const clickRef = useRef(onMapClick);
   const hourRef = useRef(hour);
-  const layerRef = useRef<WeatherLayer>("temperature");
+  const layerRef = useRef<WeatherLayer>(layer);
   const forecastDataRef = useRef(forecastData);
   const onBoundsChangeRef = useRef(onBoundsChange);
-  const [layer, setLayer] = useState<WeatherLayer>("temperature");
   clickRef.current = onMapClick;
   hourRef.current = hour;
   layerRef.current = layer;
@@ -515,117 +515,11 @@ export default function WeatherMap2D({ center, hour, forecastData, selectedProfi
     });
   }, [selectedProfile]);
 
-  const active = FIELD_STYLE[layer];
-
-  const windLevels = [
-    { level: 0, label: "Surface (10m)" },
-    { level: 850, label: "850 hPa (~1.5 km)" },
-    { level: 500, label: "500 hPa (~5.5 km)" },
-    { level: 300, label: "300 hPa Jet (~9 km)" },
-    { level: 200, label: "200 hPa Jet (~12 km)" },
-    { level: 10, label: "10 hPa Strat (~30 km)" },
-  ];
-
-  const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
-  const [isWindMenuOpen, setIsWindMenuOpen] = useState(false);
-
   return (
     <div className="absolute inset-0 z-0 isolate">
       <div ref={containerRef} className="h-full w-full" />
       <canvas ref={fieldCanvasRef} className="pointer-events-none absolute inset-0 z-[400] mix-blend-multiply" />
       <canvas ref={windCanvasRef} className="pointer-events-none absolute inset-0 z-[410]" aria-label="Predominant wind flow" />
-
-      {/* Main Layer Toolbar with Icon + Text Labels */}
-      <div 
-        className="glass-tooltip absolute left-3 top-[4.5rem] z-[500] sm:left-6 sm:top-24 p-2 flex flex-col gap-1.5 rounded-2xl border border-border/60 backdrop-blur-2xl shadow-2xl select-none transition-all duration-300 bg-panel/95"
-        onPointerDown={(event) => event.stopPropagation()}
-        onMouseEnter={() => setIsLayerMenuOpen(true)}
-        onMouseLeave={() => setIsLayerMenuOpen(false)}
-      >
-        <button 
-           onClick={() => setIsLayerMenuOpen(!isLayerMenuOpen)}
-           className="text-[9px] uppercase tracking-widest text-muted-foreground font-bold px-2 pt-0.5 text-left flex items-center justify-between w-full cursor-pointer"
-        >
-           <span>Layers</span>
-           <svg className={`w-3 h-3 ml-2 transition-transform ${isLayerMenuOpen ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
-        </button>
-        <div className="flex flex-col gap-1 w-36 sm:w-40 transition-all duration-300">
-          {(Object.keys(FIELD_STYLE) as WeatherLayer[]).map((item) => {
-            const isSelected = layer === item;
-            if (!isLayerMenuOpen && !isSelected) return null;
-            
-            return (
-              <button
-                key={item}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setLayer(item);
-                  if (isLayerMenuOpen) setIsLayerMenuOpen(false);
-                  else setIsLayerMenuOpen(true);
-                }}
-                className={`flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-mono transition-all ${
-                  isSelected
-                    ? "bg-primary/25 text-white border border-primary/50 shadow-md font-bold"
-                    : "text-foreground/80 hover:bg-white/10 hover:text-white font-medium"
-                }`}
-              >
-                <div className="flex items-center gap-2.5 truncate">
-                  <span className={`shrink-0 ${isSelected ? "text-primary" : "text-foreground/70"}`}>{FIELD_STYLE[item].icon}</span>
-                  <span className="truncate">{FIELD_STYLE[item].label}</span>
-                </div>
-                {isSelected && isLayerMenuOpen && <span className="h-1.5 w-1.5 rounded-full bg-primary shrink-0 shadow-sm" />}
-              </button>
-            );
-          })}
-        </div>
-        {isLayerMenuOpen && (
-          <div className="mt-0.5 text-center border-t border-white/10 pt-1.5 animate-in fade-in duration-200">
-            <span className="font-mono text-[9px] font-semibold text-foreground/80 tracking-tighter block">{active.range.replace(" — ", "-")}</span>
-          </div>
-        )}
-      </div>
-
-      {/* Wind Altitude Sub-panel (Opens when layer === "wind") */}
-      {layer === "wind" && (
-        <div
-          className="glass-sheet absolute left-44 top-[4.5rem] z-[500] sm:left-52 sm:top-24 p-2 flex flex-col gap-1.5 rounded-2xl border border-border/60 backdrop-blur-2xl shadow-2xl animate-in fade-in slide-in-from-left-2 duration-300 font-mono text-xs bg-panel/95"
-          onPointerDown={(event) => event.stopPropagation()}
-          onMouseEnter={() => setIsWindMenuOpen(true)}
-          onMouseLeave={() => setIsWindMenuOpen(false)}
-        >
-          <button 
-             onClick={() => setIsWindMenuOpen(!isWindMenuOpen)}
-             className="text-[9px] uppercase tracking-widest text-muted-foreground font-bold px-2 pt-0.5 text-left flex items-center justify-between w-full cursor-pointer"
-          >
-             <span>Altitude</span>
-             <svg className={`w-3 h-3 ml-2 transition-transform ${isWindMenuOpen ? "rotate-180" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
-          </button>
-          <div className="flex flex-col gap-1 w-40 sm:w-44 transition-all duration-300">
-            {windLevels.map((item) => {
-              const isSelected = windLevel === item.level;
-              if (!isWindMenuOpen && !isSelected) return null;
-
-              return (
-                <button
-                  key={item.level}
-                  type="button"
-                  onClick={() => {
-                    onWindLevelChange?.(item.level);
-                    if (isWindMenuOpen) setIsWindMenuOpen(false);
-                    else setIsWindMenuOpen(true);
-                  }}
-                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-left transition-all ${isSelected ? "bg-primary/20 text-primary border border-primary/40 font-bold" : "text-foreground/80 hover:bg-foreground/10 hover:text-foreground"}`}
-                >
-                  <span>{item.label}</span>
-                  {isSelected && isWindMenuOpen && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
