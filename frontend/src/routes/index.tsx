@@ -338,8 +338,14 @@ function AtmosphericFinder() {
                   <span className="font-bold text-foreground">{profileData.surface.t2m ?? "--"}°C</span>
                 </div>
                 <div className="flex justify-between text-muted-foreground text-[10px] uppercase">
-                  <span>Wind Speed</span>
-                  <span className="font-bold text-foreground">{profileData.surface.u10 !== undefined ? `${Math.round(Math.hypot(profileData.surface.u10, profileData.surface.v10 || 0) * 3.6)} km/h` : "--"}</span>
+                  <span>Wind</span>
+                  <span className="font-bold text-foreground">{profileData.surface.u10 !== undefined ? (() => {
+                    const u = profileData.surface.u10;
+                    const v = profileData.surface.v10 || 0;
+                    const dirDeg = Math.round((Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360);
+                    const speed = Math.round(Math.hypot(u, v) * 3.6);
+                    return `${speed} km/h ${dirDeg}°`;
+                  })() : "--"}</span>
                 </div>
                 <div className="flex justify-between text-muted-foreground text-[10px] uppercase">
                   <span>Cloud Cover</span>
@@ -439,40 +445,56 @@ function AtmosphericFinder() {
               {/* PAGE 1: Camera Controls (only rendered in 3D) */}
               {view === "3d" && (
                 <div className="w-full flex-shrink-0 p-5">
-                  <div className="flex items-center justify-between gap-6">
-                    {/* D-Pad */}
-                    <div className="flex flex-col items-center gap-0.5 flex-1">
-                      <span className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground mb-1">Pan & Tilt</span>
-                      <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setTilt(tilt + 5)}>
-                        <ChevronUp className="h-5 w-5" />
-                      </button>
-                      <div className="flex items-center gap-1">
-                        <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAzimuth(azimuth - 15)}>
-                          <ChevronLeft className="h-5 w-5" />
-                        </button>
-                        <div className="h-3 w-3 rounded-full bg-foreground/15 border border-foreground/10" />
-                        <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAzimuth(azimuth + 15)}>
-                          <ChevronRight className="h-5 w-5" />
-                        </button>
+                  <div className="flex flex-col gap-5 w-full px-2">
+                    {/* Pan Slider */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex justify-between items-center text-[10px] text-muted-foreground uppercase font-mono tracking-widest">
+                        <span>Pan (Azimuth)</span>
+                        <span className="text-foreground font-bold">{Math.round(azimuth)}°</span>
                       </div>
-                      <button className="p-2 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setTilt(tilt - 5)}>
-                        <ChevronDown className="h-5 w-5" />
-                      </button>
+                      <input
+                        type="range" min="0" max="360" step="1" value={Math.round(azimuth)}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setAzimuth(val);
+                          globeRef.current?.setAzimuth(val);
+                        }}
+                        className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
+                      />
+                    </div>
+                    
+                    {/* Tilt Slider */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex justify-between items-center text-[10px] text-muted-foreground uppercase font-mono tracking-widest">
+                        <span>Tilt</span>
+                        <span className="text-foreground font-bold">{Math.round(tilt)}°</span>
+                      </div>
+                      <input
+                        type="range" min="-88" max="-5" step="1" value={Math.round(tilt)}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setTilt(val);
+                          globeRef.current?.setTilt(val);
+                        }}
+                        className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
+                      />
                     </div>
 
-                    {/* Divider */}
-                    <div className="h-20 w-px bg-border/60 flex-shrink-0" />
-
-                    {/* Altitude */}
-                    <div className="flex flex-col items-center gap-2 flex-1">
-                      <span className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground mb-1">Altitude</span>
-                      <button className="p-2.5 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAltitude(Math.max(300, altitude * 0.7))}>
-                        <Plus className="h-5 w-5" />
-                      </button>
-                      <div className="w-10 border-t border-border/60" />
-                      <button className="p-2.5 rounded-xl hover:bg-foreground/10 text-foreground transition-colors active:scale-90" onClick={() => globeRef.current?.setAltitude(Math.min(300000, altitude * 1.4))}>
-                        <Minus className="h-5 w-5" />
-                      </button>
+                    {/* Zoom Slider */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex justify-between items-center text-[10px] text-muted-foreground uppercase font-mono tracking-widest">
+                        <span>Zoom (Altitude)</span>
+                        <span className="text-foreground font-bold">{Math.round(altitude)}m</span>
+                      </div>
+                      <input
+                        type="range" min="300" max="300000" step="100" value={Math.round(altitude)}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setAltitude(val);
+                          globeRef.current?.setAltitude(val);
+                        }}
+                        className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
+                      />
                     </div>
                   </div>
                 </div>

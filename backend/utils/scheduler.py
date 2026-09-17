@@ -35,19 +35,19 @@ def run_ifs_download():
 
 def start_scheduler():
     """Configure and start the background download scheduler."""
-    # GFS: 4 times/day at 05:30, 11:30, 17:30, 23:30 UTC (2 hours post-dissemination)
+    # GFS: 1 time/day at 05:30 UTC (2 hours post-dissemination)
     scheduler.add_job(
         run_gfs_download,
-        trigger=CronTrigger(hour="5,11,17,23", minute=30, timezone="UTC"),
+        trigger=CronTrigger(hour="5", minute=30, timezone="UTC"),
         id="gfs_download_job",
         name="Download GFS Forecasts (2h post-release)",
         replace_existing=True,
     )
 
-    # IFS: 2 times/day at 09:35, 21:35 UTC (2 hours post-dissemination)
+    # IFS: 1 time/day at 09:35 UTC (2 hours post-dissemination)
     scheduler.add_job(
         run_ifs_download,
-        trigger=CronTrigger(hour="9,21", minute=35, timezone="UTC"),
+        trigger=CronTrigger(hour="9", minute=35, timezone="UTC"),
         id="ifs_download_job",
         name="Download IFS Forecasts (2h post-release)",
         replace_existing=True,

@@ -36,10 +36,8 @@ export type WeatherGlobeHandle = {
   recenter: () => void;
 };
 
-const IMAGERY_URL =
-  "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}.jpg";
-const TERRAIN_URL =
-  "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer";
+const IMAGERY_URL = import.meta.env["VITE_IMAGERY_URL"] || "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}.jpg";
+const TERRAIN_URL = import.meta.env["VITE_TERRAIN_URL"] || "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer";
 const CENTER = { lon: 7.45, lat: 46.21 };
 
 function bilinearInterp(grid: number[][], lats: number[], lons: number[], lat: number, lon: number): number {
@@ -344,7 +342,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     if (!togglesRef.current.wind) return;
 
     const center = entryRef.current;
-    const gridDim = 9;
+    const gridDim = 16;
     const span = 0.45;
 
     for (let i = 0; i < gridDim; i++) {
@@ -634,10 +632,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       ctrl.inertiaZoom = 0.75;
 
       // Terrain & OSM Buildings
-      viewer.scene.globe.depthTestAgainstTerrain = true;
+      C.Ion.defaultAccessToken = import.meta.env["VITE_CESIUM_ION_TOKEN"] || "";
+      viewer.scene.globe.depthTestAgainstTerrain = false;
       C.ArcGISTiledElevationTerrainProvider.fromUrl(TERRAIN_URL)
-        .then((t: any) => { if (!viewer.isDestroyed?.()) viewer.terrainProvider = t; })
-        .catch(() => {});
+        .then((t: any) => { if (!viewer.isDestroyed?.()) viewer.scene.terrainProvider = t; })
+        .catch((e: any) => console.error("ArcGIS Terrain error:", e));
       void addOSMBuildings(viewer, C, entryRef.current).catch(() => {});
 
       // Target Marker Entity
@@ -714,15 +713,13 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
 
             const speedMs = Math.hypot(lw.current.u10, lw.current.v10);
             const dirDeg = Math.round((Math.atan2(-lw.current.u10, -lw.current.v10) * 180 / Math.PI + 360) % 360);
-            const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-            const dirStr = dirs[Math.floor(((dirDeg + 22.5) % 360) / 45)] ?? "NE";
 
             setTooltipData({
               rain: Number(lw.current.precip.toFixed(1)),
               clouds: Math.round(lw.current.clouds),
               vis: Number(lw.current.vis.toFixed(1)),
               windSpd: Math.round(speedMs),
-              windDir: dirStr,
+              windDir: `${dirDeg}°`,
             });
           }
         }
@@ -740,9 +737,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         const curHeading = C.Math.toDegrees(viewer.camera.heading);
         const curPitch = C.Math.toDegrees(viewer.camera.pitch);
         const curCart = C.Cartographic.fromCartesian(viewer.camera.positionWC);
+        const targetCenter = C.Cartesian3.fromDegrees(sPoint.lon, sPoint.lat, 0);
+        const dist = C.Cartesian3.distance(targetCenter, viewer.camera.positionWC);
         cameraState.current.headingDeg = Math.round((curHeading + 360) % 360);
         cameraState.current.pitchDeg = Math.round(curPitch);
-        cameraState.current.range = Math.round(curCart.height);
+        cameraState.current.range = Math.round(dist);
 
         // Fog
         viewer.scene.fog.density = togglesRef.current.visibility

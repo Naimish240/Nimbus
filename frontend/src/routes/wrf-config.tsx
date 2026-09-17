@@ -25,15 +25,15 @@ function WrfConfigPage() {
   const [physicsSuite, setPhysicsSuite] = useState("CONUS");
   const [gridDx, setGridDx] = useState(9000);
   const [gridSize, setGridSize] = useState(100);
-  
+
   // Default start to next hour, end to +24 hours
   const now = new Date();
   now.setMinutes(0, 0, 0);
   const nextHour = new Date(now.getTime() + 60 * 60 * 1000);
   const tomorrow = new Date(nextHour.getTime() + 24 * 60 * 60 * 1000);
-  
+
   const toDatetimeLocal = (d: Date) => {
-    const tzOffset = (new Date()).getTimezoneOffset() * 60000; 
+    const tzOffset = (new Date()).getTimezoneOffset() * 60000;
     return (new Date(d.getTime() - tzOffset)).toISOString().slice(0, 16);
   };
 
@@ -50,7 +50,7 @@ function WrfConfigPage() {
     setMessage("");
 
     try {
-      const API_BASE_URL = import.meta.env.VITE_API_URL || "http://192.168.1.4:8000";
+      const API_BASE_URL = import.meta.env["VITE_API_URL"] || "http://192.168.1.4:8000";
       const res = await fetch(`${API_BASE_URL}/wrf/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -72,8 +72,8 @@ function WrfConfigPage() {
       if (!res.ok) {
         if (res.status === 401) throw new Error("Unauthorized: Invalid password");
         if (res.status === 422) {
-           const errData = await res.json();
-           throw new Error(`Validation Error: ${JSON.stringify(errData.detail)}`);
+          const errData = await res.json();
+          throw new Error(`Validation Error: ${JSON.stringify(errData.detail)}`);
         }
         throw new Error("Failed to submit WRF run");
       }
@@ -90,7 +90,7 @@ function WrfConfigPage() {
   return (
     <main className="min-h-screen bg-background relative overflow-hidden flex flex-col items-center pt-24 px-4 pb-12">
       <div className="atmosphere-vignette pointer-events-none absolute inset-0 z-0" />
-      
+
       <header className="absolute inset-x-0 top-0 z-20 flex items-start justify-between p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:p-6">
         <Link to="/" className="glass-pill flex items-center gap-2 px-4 py-2 text-sm font-medium text-foreground hover:text-primary transition-colors">
           <ChevronLeft className="h-4 w-4" /> Back to Map
@@ -106,7 +106,7 @@ function WrfConfigPage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-8">
-          
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             {/* Domain Selection */}
             <section className="space-y-4 flex flex-col">
@@ -114,7 +114,7 @@ function WrfConfigPage() {
                 Point of Interest (Map)
               </h2>
               <p className="text-xs text-muted-foreground font-mono">Click the map to select the center of your domain.</p>
-              
+
               <div className="relative flex-grow min-h-[300px] rounded-xl overflow-hidden border border-border/60 shadow-inner">
                 <MapContainer center={[center.lat, center.lon]} zoom={4} className="h-full w-full absolute inset-0">
                   <TileLayer
@@ -203,17 +203,17 @@ function WrfConfigPage() {
           <section className="pt-6 border-t border-border/50 flex flex-col sm:flex-row items-center gap-4 justify-between">
             <div className="w-full sm:w-auto relative">
               <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <input 
-                type="password" 
-                placeholder="Execution Password" 
+              <input
+                type="password"
+                placeholder="Execution Password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full sm:w-64 bg-black/20 backdrop-blur-md border border-border/60 rounded-xl pl-10 pr-4 py-2.5 text-sm text-foreground focus:ring-1 focus:ring-primary focus:outline-none transition-all shadow-inner" 
-                required 
+                className="w-full sm:w-64 bg-black/20 backdrop-blur-md border border-border/60 rounded-xl pl-10 pr-4 py-2.5 text-sm text-foreground focus:ring-1 focus:ring-primary focus:outline-none transition-all shadow-inner"
+                required
               />
             </div>
             <button type="submit" disabled={status === "loading"} className="glass-fab w-full sm:w-auto px-8 py-3 text-xs font-semibold tracking-widest uppercase text-foreground hover:text-primary transition-colors flex justify-center items-center gap-2">
-              <Send className="h-4 w-4" /> 
+              <Send className="h-4 w-4" />
               {status === "loading" ? "Submitting..." : "Initialize WRF"}
             </button>
           </section>

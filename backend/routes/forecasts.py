@@ -12,6 +12,35 @@ router = APIRouter(prefix="/forecasts", tags=["forecasts"])
 
 DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data'))
 
+import glob
+import re
+
+def get_latest_base_dt(model: str):
+    model_dir = os.path.join(DATA_DIR, model.upper())
+    if not os.path.exists(model_dir):
+        return None
+        
+    files = glob.glob(os.path.join(model_dir, "*.grib2"))
+    if not files:
+        return None
+        
+    latest_dt = None
+    for f in files:
+        fname = os.path.basename(f)
+        if model.lower() == 'gfs':
+            m = re.match(r"gfs_(\d{8})_t(\d{2})z_f\d{3}\.grib2", fname)
+            if m:
+                dt = datetime.datetime.strptime(f"{m.group(1)}{m.group(2)}", "%Y%m%d%H").replace(tzinfo=datetime.timezone.utc)
+                if latest_dt is None or dt > latest_dt:
+                    latest_dt = dt
+        else:
+            m = re.match(r"(\d{8})(\d{2})0000-\d+h-oper-fc\.grib2", fname)
+            if m:
+                dt = datetime.datetime.strptime(f"{m.group(1)}{m.group(2)}", "%Y%m%d%H").replace(tzinfo=datetime.timezone.utc)
+                if latest_dt is None or dt > latest_dt:
+                    latest_dt = dt
+    return latest_dt
+
 @router.get("/")
 async def list_forecasts(db: Session = Depends(get_db)):
     """
@@ -38,13 +67,30 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
         else:
             target_dt = datetime.datetime.now(datetime.timezone.utc).timestamp()
             
-        now = datetime.datetime.now(datetime.timezone.utc)
-        init_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        hour_diff = int((target_dt - init_dt.timestamp()) / 3600)
-        hour_diff = max(0, min(48, hour_diff))
+        base_dt = get_latest_base_dt(model)
+        if not base_dt:
+            raise HTTPException(status_code=404, detail="No forecast data available")
+            
+        hour_diff = int(round((target_dt - base_dt.timestamp()) / 3600))
+        max_h = 240 if model.lower() == 'ifs' else 48
         
-        gfs_dir = os.path.join(DATA_DIR, "GFS")
-        grib_path = os.path.join(gfs_dir, f"gfs_t00z_f{hour_diff:03d}.grib2")
+        # IFS is available every 3h, GFS is every 1h in our downloads
+        if model.lower() == 'ifs':
+            hour_diff = int(round(hour_diff / 3.0) * 3)
+            if hour_diff > 144: hour_diff = int(round(hour_diff / 6.0) * 6)
+            
+        hour_diff = max(0, min(max_h, hour_diff))
+        
+        date_str = base_dt.strftime("%Y%m%d")
+        cycle = base_dt.strftime("%H")
+        
+        if model.lower() == 'ifs':
+            model_dir = os.path.join(DATA_DIR, "IFS")
+            file_name = f"{date_str}{cycle}0000-{hour_diff}h-oper-fc.grib2"
+            grib_path = os.path.join(model_dir, file_name)
+        else:
+            model_dir = os.path.join(DATA_DIR, "GFS")
+            grib_path = os.path.join(model_dir, f"gfs_{date_str}_t{cycle}z_f{hour_diff:03d}.grib2")
         
         if not os.path.exists(grib_path):
             raise HTTPException(status_code=404, detail=f"Forecast file not found: {grib_path}")
@@ -262,13 +308,31 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
             target_dt = datetime.datetime.fromisoformat(target_time.replace("Z", "+00:00")).timestamp()
         else:
             target_dt = datetime.datetime.now(datetime.timezone.utc).timestamp()
-        now = datetime.datetime.now(datetime.timezone.utc)
-        init_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        hour_diff = int((target_dt - init_dt.timestamp()) / 3600)
-        hour_diff = max(0, min(48, hour_diff))
+            
+        base_dt = get_latest_base_dt(model)
+        if not base_dt:
+            raise HTTPException(status_code=404, detail="No forecast data available")
+            
+        hour_diff = int(round((target_dt - base_dt.timestamp()) / 3600))
+        max_h = 240 if model.lower() == 'ifs' else 48
         
-        gfs_dir = os.path.join(DATA_DIR, "GFS")
-        grib_path = os.path.join(gfs_dir, f"gfs_t00z_f{hour_diff:03d}.grib2")
+        # IFS is available every 3h, GFS is every 1h in our downloads
+        if model.lower() == 'ifs':
+            hour_diff = int(round(hour_diff / 3.0) * 3)
+            if hour_diff > 144: hour_diff = int(round(hour_diff / 6.0) * 6)
+            
+        hour_diff = max(0, min(max_h, hour_diff))
+        
+        date_str = base_dt.strftime("%Y%m%d")
+        cycle = base_dt.strftime("%H")
+        
+        if model.lower() == 'ifs':
+            model_dir = os.path.join(DATA_DIR, "IFS")
+            file_name = f"{date_str}{cycle}0000-{hour_diff}h-oper-fc.grib2"
+            grib_path = os.path.join(model_dir, file_name)
+        else:
+            model_dir = os.path.join(DATA_DIR, "GFS")
+            grib_path = os.path.join(model_dir, f"gfs_{date_str}_t{cycle}z_f{hour_diff:03d}.grib2")
         
         if not os.path.exists(grib_path):
             # Fallback to database or 404
@@ -476,7 +540,7 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
         return {
             "model": model,
             "region": "global",
-            "init_time": init_dt.isoformat(),
+            "init_time": base_dt.isoformat(),
             "lats": lats,
             "lons": lons,
             "wind_levels": wind_level_grids,

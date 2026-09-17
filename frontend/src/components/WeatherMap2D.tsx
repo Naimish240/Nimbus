@@ -202,13 +202,21 @@ function getWindVectorAt(lat: number, lon: number) {
 
   const maxLat = gridLats[0];
   const minLat = gridLats[gridLats.length - 1];
-  const clampedLat = Math.max(minLat, Math.min(maxLat, lat));
+  const maxLon = gridLons[gridLons.length - 1];
+  const minLon = gridLons[0];
+
+  if (lat > maxLat || lat < minLat || normLon > maxLon || normLon < minLon) {
+    return { u: 0, v: 0, speed: 0 };
+  }
+
+  const clampedLat = lat;
+  const clampedLon = normLon;
 
   let i = 0;
   while (i < gridLats.length - 2 && gridLats[i + 1] > clampedLat) i++;
 
   let j = 0;
-  while (j < gridLons.length - 2 && gridLons[j + 1] < normLon) j++;
+  while (j < gridLons.length - 2 && gridLons[j + 1] < clampedLon) j++;
 
   const lat0 = gridLats[i];
   const lat1 = gridLats[i + 1];
@@ -216,12 +224,12 @@ function getWindVectorAt(lat: number, lon: number) {
   const lon1 = gridLons[j + 1];
 
   const fy = lat0 !== lat1 ? (lat0 - clampedLat) / (lat0 - lat1) : 0;
-  const fx = lon0 !== lon1 ? (normLon - lon0) / (lon1 - lon0) : 0;
+  const fx = lon0 !== lon1 ? (clampedLon - lon0) / (lon1 - lon0) : 0;
 
-  const v00 = gridData[i][j];
-  const v10 = gridData[i + 1][j];
-  const v01 = gridData[i][j + 1];
-  const v11 = gridData[i + 1][j + 1];
+  const v00 = gridData[i]?.[j] ?? { u: 0, v: 0 };
+  const v10 = gridData[i + 1]?.[j] ?? { u: 0, v: 0 };
+  const v01 = gridData[i]?.[j + 1] ?? { u: 0, v: 0 };
+  const v11 = gridData[i + 1]?.[j + 1] ?? { u: 0, v: 0 };
 
   const u = (1 - fx) * (1 - fy) * v00.u + fx * (1 - fy) * v01.u + (1 - fx) * fy * v10.u + fx * fy * v11.u;
   const v = (1 - fx) * (1 - fy) * v00.v + fx * (1 - fy) * v01.v + (1 - fx) * fy * v10.v + fx * fy * v11.v;

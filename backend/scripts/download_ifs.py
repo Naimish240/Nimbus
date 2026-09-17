@@ -38,14 +38,23 @@ def cleanup_old_files():
 
 def get_ifs_cycle():
     """
-    Get the most recent IFS cycle.
+    Get the most recent IFS cycle by probing available directories.
     IFS runs at 00z, 06z, 12z, 18z.
-    We target the latest 00z run by default.
     """
     now = datetime.datetime.now(datetime.timezone.utc)
-    date_str = now.strftime("%Y%m%d")
-    cycle = "00"
-    return date_str, cycle
+    for days_back in range(3):
+        check_date = now - datetime.timedelta(days=days_back)
+        date_str = check_date.strftime("%Y%m%d")
+        for cycle in ["18", "12", "06", "00"]:
+            test_url = f"{BASE_URL}/{date_str}/{cycle}z/ifs/0p25/oper/{date_str}{cycle}0000-0h-oper-fc.grib2"
+            try:
+                req = urllib.request.Request(test_url, method="HEAD")
+                urllib.request.urlopen(req)
+                return date_str, cycle
+            except urllib.error.HTTPError:
+                pass
+                
+    return now.strftime("%Y%m%d"), "00"
 
 
 def get_forecast_steps(max_hours=48):
@@ -79,7 +88,18 @@ def fetch_ifs_step(date_str, cycle, step):
     out_file = os.path.join(IFS_DIR, file_name)
 
     if os.path.exists(out_file):
-        print(f"  Already exists: {file_name}, skipping")
+        print(f"  Already exists: {file_name}")
+        # Check if any .idx file exists for this grib file
+        idx_files = glob.glob(out_file + "*.idx")
+        if not idx_files:
+            try:
+                import cfgrib
+                print(f"    Missing index, generating for {out_file}...")
+                cfgrib.open_datasets(out_file)
+            except Exception as idx_e:
+                print(f"    Index generation failed (non-fatal): {idx_e}")
+        else:
+            print(f"    Index already exists, skipping download.")
         return out_file
 
     print(f"  Downloading {file_name} ...")

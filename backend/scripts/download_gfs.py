@@ -24,11 +24,28 @@ def cleanup_old_files():
 
 def get_gfs_cycle():
     # GFS runs 4 times a day: 00z, 06z, 12z, 18z
-    # We'll just grab the most recent available 00z run for simplicity for now.
+    # We will try to find the latest available cycle by checking the NOMADS directory.
     now = datetime.datetime.now(datetime.timezone.utc)
+    # Check current and previous 2 days to be safe
+    for days_back in range(3):
+        check_date = now - datetime.timedelta(days=days_back)
+        date_str = check_date.strftime("%Y%m%d")
+        # Try cycles in reverse order
+        for cycle in ["18", "12", "06", "00"]:
+            # Check if the f000 file exists
+            test_url = f"https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?file=gfs.t{cycle}z.pgrb2.0p25.f000&dir=%2Fgfs.{date_str}%2F{cycle}%2Fatmos"
+            try:
+                # If we can read this without a 404, the cycle exists
+                req = urllib.request.Request(test_url, method="HEAD")
+                urllib.request.urlopen(req)
+                print(f"Found latest available GFS cycle: {date_str} {cycle}z")
+                return date_str, cycle
+            except urllib.error.HTTPError as e:
+                pass
+                
+    # Fallback if everything fails
     date_str = now.strftime("%Y%m%d")
-    cycle = "00"
-    return date_str, cycle
+    return date_str, "00"
 
 def fetch_gfs_hour(date_str, cycle, hour):
     # Format the URL
@@ -102,7 +119,7 @@ def fetch_gfs_hour(date_str, cycle, hour):
     gfs_dir = os.path.join(DATA_DIR, "GFS")
     if not os.path.exists(gfs_dir):
         os.makedirs(gfs_dir)
-    out_file = os.path.join(gfs_dir, f"gfs_t{cycle}z_f{hour_str}.grib2")
+    out_file = os.path.join(gfs_dir, f"gfs_{date_str}_t{cycle}z_f{hour_str}.grib2")
     
     print(f"Downloading {url}...")
     try:
