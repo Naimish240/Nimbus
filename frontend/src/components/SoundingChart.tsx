@@ -12,11 +12,17 @@ export interface SoundingPoint {
   layer: string;
 }
 
-interface Props {
-  sounding: SoundingPoint[];
+export interface PodMetrics {
+  lightning?: { pod: number; level: string };
+  rainbow?: { pod: number; level: string };
 }
 
-export default function SoundingChart({ sounding }: Props) {
+interface Props {
+  sounding: SoundingPoint[];
+  pod?: PodMetrics;
+}
+
+export default function SoundingChart({ sounding, pod }: Props) {
   const [activePoint, setActivePoint] = useState<SoundingPoint | null>(null);
 
   const width = 360;
@@ -101,6 +107,49 @@ export default function SoundingChart({ sounding }: Props) {
 
   return (
     <div className="relative w-full h-full flex flex-col rounded-2xl bg-slate-900/40 backdrop-blur-3xl p-3 sm:p-4 border border-white/20 shadow-2xl overflow-hidden font-mono select-none min-h-0 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)]">
+      {/* PoD Metrics Ribbon inside Sounding Chart */}
+      {pod && (pod.lightning || pod.rainbow) && (
+        <div className="shrink-0 flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.07] border border-white/15 mb-2 font-mono text-[10.5px]">
+          {pod.lightning && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-yellow-400">⚡</span>
+              <span className="text-muted-foreground font-semibold hidden sm:inline">Lightning PoD:</span>
+              <span className="text-muted-foreground font-semibold sm:hidden">Ltng:</span>
+              <span
+                className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
+                  pod.lightning.pod >= 50
+                    ? "bg-red-500/30 text-red-300 border border-red-500/40"
+                    : pod.lightning.pod >= 25
+                    ? "bg-yellow-500/30 text-yellow-300 border border-yellow-500/40"
+                    : "bg-white/10 text-white/70"
+                }`}
+              >
+                {pod.lightning.pod}% · {pod.lightning.level}
+              </span>
+            </div>
+          )}
+
+          {pod.rainbow && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-pink-400">🌈</span>
+              <span className="text-muted-foreground font-semibold hidden sm:inline">Rainbow PoD:</span>
+              <span className="text-muted-foreground font-semibold sm:hidden">Rainb:</span>
+              <span
+                className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
+                  pod.rainbow.pod >= 50
+                    ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/40"
+                    : pod.rainbow.pod >= 25
+                    ? "bg-cyan-500/30 text-cyan-300 border border-cyan-500/40"
+                    : "bg-white/10 text-white/70"
+                }`}
+              >
+                {pod.rainbow.pod}% · {pod.rainbow.level}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Axis Units Header */}
       <div className="shrink-0 flex items-center justify-between text-[10px] text-muted-foreground font-semibold px-1 mb-1">
         <span>Alt (km)</span>

@@ -27,7 +27,7 @@ export function startAppWalkthrough(callbacks?: WalkthroughCallbacks) {
     showProgress: true,
     progressText: "Step {{current}} of {{total}}",
     animate: true,
-    allowClose: true,
+    allowClose: false,
     overlayColor: "rgba(0, 0, 0, 0.65)",
     stagePadding: 8,
     stageRadius: 16,
@@ -70,7 +70,7 @@ export function startAppWalkthrough(callbacks?: WalkthroughCallbacks) {
         popover: {
           title: "1. Welcome to Nimbus",
           description:
-            "Nimbus is an atmospheric analysis and 3D weather platform. It integrates NOAA GFS and ECMWF IFS numerical forecast models with physical optical simulation.",
+            "Nimbus is an atmospheric analysis and 3D weather platform. It visualizes NOAA GFS and ECMWF IFS numerical forecast models with indicative optical simulation.",
           side: "bottom",
           align: "start",
         },

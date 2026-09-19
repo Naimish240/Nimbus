@@ -51,11 +51,12 @@ export default function WeatherMap2D({
       });
       mapRef.current = map;
 
-      // Render OSM tiles with tileSize 512 and zoomOffset -1 to make all OSM label text 2x larger
+      // Render crisp, high-DPI OSM tiles without blur
       L.tileLayer(OSM_URL, {
         maxZoom: 19,
-        tileSize: 512,
-        zoomOffset: -1,
+        tileSize: 256,
+        zoomOffset: 0,
+        detectRetina: true,
         attribution: "&copy; OpenStreetMap contributors",
       }).addTo(map);
 

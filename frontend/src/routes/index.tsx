@@ -105,7 +105,10 @@ function AtmosphericFinder() {
 
   const [mobilePinTab, setMobilePinTab] = useState<"overview" | "chart">("overview");
   const [selectedProfile, setSelectedProfile] = useState<{ lat: number; lon: number } | null>(null);
-  const [location, setLocation] = useState<{ lon: number; lat: number }>({ lon: 78.96, lat: 20.59 });
+  const [location, setLocation] = useState<{ lon: number; lat: number }>({
+    lon: 78.96,
+    lat: 20.59,
+  });
 
   const globeRef = useRef<WeatherGlobeHandle>(null);
   const [forecastData, setForecastData] = useState<any[] | null>(null);
@@ -250,7 +253,7 @@ function AtmosphericFinder() {
     };
   }, [view, forecastModel, hour, currentTime]);
 
-  const [heatmapIntensity, setHeatmapIntensity] = useState<number>(0.85);
+  const [heatmapIntensity, setHeatmapIntensity] = useState<number>(0.6);
 
   // Mutually exclusive toggle for scalar heatmaps
   const toggleScalarHeatmap = (type: "rain" | "temp" | "humidity") => {
@@ -394,8 +397,8 @@ function AtmosphericFinder() {
           id="tour-2d-instructions"
           className="pointer-events-auto absolute inset-x-0 bottom-6 z-20 flex justify-center px-4"
         >
-          <div className="glass-sheet max-w-lg w-full rounded-3xl border border-border/60 p-4 shadow-2xl backdrop-blur-2xl space-y-3">
-            <div className="flex items-center justify-between border-b border-border/40 pb-2">
+          <div className="max-w-lg w-full rounded-3xl border border-white/25 bg-slate-900/45 backdrop-blur-3xl p-4 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.5),inset_0_1px_0_0_rgba(255,255,255,0.3)] space-y-3">
+            <div className="flex items-center justify-between border-b border-white/15 pb-2">
               <div className="flex items-center gap-2">
                 <Compass className="h-4 w-4 text-primary" />
                 <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-foreground">
@@ -411,18 +414,17 @@ function AtmosphericFinder() {
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono text-muted-foreground">
-              <div className="flex items-start gap-2 bg-foreground/5 p-2 rounded-xl border border-border/40">
+              <div className="flex items-start gap-2 bg-white/[0.07] p-2.5 rounded-xl border border-white/15 backdrop-blur-xl">
                 <span className="text-primary font-bold">1.</span>
                 <span>
                   Click anywhere on the map to pin a location & inspect its full vertical sounding
                   profile.
                 </span>
               </div>
-              <div className="flex items-start gap-2 bg-foreground/5 p-2 rounded-xl border border-border/40">
+              <div className="flex items-start gap-2 bg-white/[0.07] p-2.5 rounded-xl border border-white/15 backdrop-blur-xl">
                 <span className="text-primary font-bold">2.</span>
                 <span>
-                  Click &apos;Launch 3D Globe Here&apos; in the pinned analysis to explore volumetric clouds,
-                  wind streamlines, and heatmaps.
+                  Click &apos;Launch 3D Globe Here&apos; in the pinned analysis to explore it in 3D!
                 </span>
               </div>
             </div>
@@ -432,342 +434,345 @@ function AtmosphericFinder() {
 
       {/* ── FULLSCREEN PINNED PROFILE VIEW (Closes ONLY when 'X' is pressed) ── */}
       {selectedProfile && (
-        <div className="fixed inset-0 z-50 bg-background/95 backdrop-blur-3xl p-3 sm:p-6 lg:p-8 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-          {/* Top Bar with Coordinates, Launch 3D, and 'X' Button */}
-          <div className="flex items-center justify-between pb-3 sm:pb-4 border-b border-border/50 shrink-0 gap-2 sm:gap-3">
-            <div>
-              <span className="font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-muted-foreground">
-                Pinned Coordinate Analysis
-              </span>
-              <h2 className="font-mono text-sm sm:text-lg lg:text-xl font-bold text-foreground mt-0.5">
-                {selectedProfile.lat.toFixed(4)}°N, {selectedProfile.lon.toFixed(4)}°E
-              </h2>
-              {profileData?.nearest_grid && (
-                <p className="font-mono text-[10px] sm:text-[11px] text-muted-foreground hidden sm:block">
-                  Nearest Model Grid: {profileData.nearest_grid.lat.toFixed(4)}°N,{" "}
-                  {profileData.nearest_grid.lon.toFixed(4)}°E
-                </p>
-              )}
-            </div>
+        <div className="fixed inset-0 z-50 p-2 sm:p-4 lg:p-6 flex items-center justify-center backdrop-blur-md bg-white/[0.03] animate-in fade-in duration-200">
+          <div className="w-full h-full max-w-7xl max-h-[98dvh] rounded-3xl border border-white/25 bg-slate-900/45 backdrop-blur-3xl shadow-[0_25px_60px_-15px_rgba(0,0,0,0.5),inset_0_1px_0_0_rgba(255,255,255,0.3)] p-3.5 sm:p-5 lg:p-6 flex flex-col overflow-hidden text-foreground">
+            {/* Top Bar with Coordinates, Launch 3D, and 'X' Button */}
+            <div className="flex items-center justify-between pb-3 sm:pb-4 border-b border-white/15 shrink-0 gap-2 sm:gap-3">
+              <div>
+                <span className="font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-muted-foreground">
+                  Pinned Coordinate Analysis
+                </span>
+                <h2 className="font-mono text-sm sm:text-lg lg:text-xl font-bold text-foreground mt-0.5">
+                  {selectedProfile.lat.toFixed(4)}°N, {selectedProfile.lon.toFixed(4)}°E
+                </h2>
+                {profileData?.nearest_grid && (
+                  <p className="font-mono text-[10px] sm:text-[11px] text-muted-foreground hidden sm:block">
+                    Nearest Model Grid: {profileData.nearest_grid.lat.toFixed(4)}°N,{" "}
+                    {profileData.nearest_grid.lon.toFixed(4)}°E
+                  </p>
+                )}
+              </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-              {view === "2d" ? (
-                <Button
-                  id="tour-launch-3d-btn"
-                  type="button"
-                  onClick={() => {
-                    setLocation({ lat: selectedProfile.lat, lon: selectedProfile.lon });
-                    setView("3d");
-                    setSelectedProfile(null);
-                  }}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground font-mono text-[11px] sm:text-xs font-bold py-2 px-3 sm:py-2.5 sm:px-4 rounded-xl shadow-lg flex items-center gap-1.5 sm:gap-2"
-                >
-                  <Globe className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                  <span>Launch 3D</span>
-                  <span className="hidden sm:inline">Globe Here</span>
-                </Button>
-              ) : (
-                <Button
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                {view === "2d" ? (
+                  <Button
+                    id="tour-launch-3d-btn"
+                    type="button"
+                    onClick={() => {
+                      setLocation({ lat: selectedProfile.lat, lon: selectedProfile.lon });
+                      setView("3d");
+                      setSelectedProfile(null);
+                    }}
+                    className="bg-white/[0.08] hover:bg-white/[0.15] text-foreground font-mono text-[11px] sm:text-xs font-bold py-2 px-3 sm:py-2.5 sm:px-4 rounded-xl border border-white/20 backdrop-blur-xl shadow-lg flex items-center gap-1.5 sm:gap-2 transition-all active:scale-95"
+                  >
+                    <Globe className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-white" />
+                    <span>Launch 3D</span>
+                    <span className="hidden sm:inline">Globe Here</span>
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    onClick={() => setSelectedProfile(null)}
+                    className="bg-white/[0.08] hover:bg-white/[0.15] text-foreground font-mono text-[11px] sm:text-xs font-bold py-2 px-3 sm:py-2.5 sm:px-4 rounded-xl border border-white/20 backdrop-blur-xl shadow-lg flex items-center gap-1.5 sm:gap-2 transition-all active:scale-95"
+                  >
+                    <Globe className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-white" />
+                    <span>Back to 3D Globe</span>
+                  </Button>
+                )}
+                <button
                   type="button"
                   onClick={() => setSelectedProfile(null)}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground font-mono text-[11px] sm:text-xs font-bold py-2 px-3 sm:py-2.5 sm:px-4 rounded-xl shadow-lg flex items-center gap-1.5 sm:gap-2"
+                  className="rounded-xl p-2 sm:p-2.5 bg-white/10 text-muted-foreground hover:bg-white/20 hover:text-foreground transition-all border border-white/20"
+                  aria-label="Close fullscreen view"
+                  title="Close"
                 >
-                  <Globe className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                  <span>Back to 3D Globe</span>
-                </Button>
-              )}
-              <button
-                type="button"
-                onClick={() => setSelectedProfile(null)}
-                className="rounded-xl p-2 sm:p-2.5 bg-foreground/10 text-muted-foreground hover:bg-foreground/20 hover:text-foreground transition-all border border-border/50"
-                aria-label="Close fullscreen view"
-                title="Close"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  className="h-4 w-4 sm:h-5 sm:w-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                >
-                  <path d="M18 6L6 18M6 6l12 12" />
-                </svg>
-              </button>
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4 sm:h-5 sm:w-5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                  >
+                    <path d="M18 6L6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
             </div>
-          </div>
 
-          {/* Body: Two-Column Side-by-Side Layout on Desktop, Tabbed on Mobile */}
-          <div className="mt-2 sm:mt-4 grid grid-cols-1 lg:grid-cols-12 gap-6 pb-2 flex-1 min-h-0 overflow-hidden items-stretch">
-            {/* ── LEFT SIDE: Weather Information & PoD Diagnostics (Overview) ── */}
-            <div
-              className={`lg:col-span-6 xl:col-span-6 flex flex-col gap-4 overflow-y-auto pr-1 h-full min-h-0 ${
-                mobilePinTab === "chart" ? "hidden lg:flex" : "flex"
-              }`}
-            >
-              {/* Forecast Time Scrubber Widget (Interactive Timeline on Overview) */}
-              <div className="rounded-2xl border border-border/60 bg-foreground/5 p-3 sm:p-4 font-mono text-xs shrink-0 space-y-3">
-                {/* Header: Play/Pause button + Forecast hour tag + Timestamp */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
+            {/* Body: Two-Column Side-by-Side Layout on Desktop, Tabbed on Mobile */}
+            <div className="mt-2 sm:mt-4 grid grid-cols-1 lg:grid-cols-12 gap-6 pb-2 flex-1 min-h-0 overflow-hidden items-stretch">
+              {/* ── LEFT SIDE: Weather Information & PoD Diagnostics (Overview) ── */}
+              <div
+                className={`lg:col-span-6 xl:col-span-6 flex flex-col gap-4 overflow-y-auto pr-1 h-full min-h-0 no-scrollbar ${
+                  mobilePinTab === "chart" ? "hidden lg:flex" : "flex"
+                }`}
+              >
+                {/* Forecast Time Scrubber Widget (Interactive Timeline on Overview) */}
+                <div className="rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg p-3 sm:p-4 font-mono text-xs shrink-0 space-y-3">
+                  {/* Header: Play/Pause button + Forecast hour tag + Timestamp */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsPlaying(!isPlaying)}
+                        className="h-8 w-8 rounded-xl bg-primary/20 hover:bg-primary/30 border border-primary/40 flex items-center justify-center text-primary transition-all active:scale-95 shadow-sm"
+                        title={isPlaying ? "Pause automatic playback" : "Play forecast timeline"}
+                      >
+                        {isPlaying ? (
+                          <Pause className="h-4 w-4 fill-primary" />
+                        ) : (
+                          <Play className="h-4 w-4 fill-primary ml-0.5" />
+                        )}
+                      </button>
+                      <span className="font-bold text-foreground text-xs sm:text-sm">
+                        {hour === 0 ? "Now" : `+${hour}h`} Forecast
+                      </span>
+                    </div>
+                    <span className="text-[11px] sm:text-xs text-muted-foreground">
+                      {timeText}, {dateText}
+                    </span>
+                  </div>
+
+                  {/* Slider and -1h / +1h buttons */}
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsPlaying(!isPlaying)}
-                      className="h-8 w-8 rounded-xl bg-primary/20 hover:bg-primary/30 border border-primary/40 flex items-center justify-center text-primary transition-all active:scale-95 shadow-sm"
-                      title={isPlaying ? "Pause automatic playback" : "Play forecast timeline"}
+                      disabled={hour <= 0}
+                      onClick={() => setHour(Math.max(0, hour - 1))}
+                      className="text-[10px] px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-muted-foreground hover:text-foreground border border-white/15 disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0 font-bold"
+                      title="Previous forecast hour (-1h)"
                     >
-                      {isPlaying ? (
-                        <Pause className="h-4 w-4 fill-primary" />
-                      ) : (
-                        <Play className="h-4 w-4 fill-primary ml-0.5" />
-                      )}
+                      -1h
                     </button>
-                    <span className="font-bold text-foreground text-xs sm:text-sm">
-                      {hour === 0 ? "Now" : `+${hour}h`} Forecast
+                    <input
+                      type="range"
+                      min="0"
+                      max="24"
+                      step="1"
+                      value={hour}
+                      onChange={(e) => setHour(Number(e.target.value))}
+                      className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-white/10"
+                    />
+                    <button
+                      type="button"
+                      disabled={hour >= 24}
+                      onClick={() => setHour(Math.min(24, hour + 1))}
+                      className="text-[10px] px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-muted-foreground hover:text-foreground border border-white/15 disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0 font-bold"
+                      title="Next forecast hour (+1h)"
+                    >
+                      +1h
+                    </button>
+                  </div>
+
+                  {/* Milestone Tick Labels */}
+                  <div className="flex justify-between font-mono text-[9px] uppercase tracking-widest text-muted-foreground px-1">
+                    <span className={hour === 0 ? "text-primary font-bold" : ""}>NOW</span>
+                    <span className={hour === 6 ? "text-primary font-bold" : ""}>+6H</span>
+                    <span className={hour === 12 ? "text-primary font-bold" : ""}>+12H</span>
+                    <span className={hour === 18 ? "text-primary font-bold" : ""}>+18H</span>
+                    <span className={hour === 24 ? "text-primary font-bold" : ""}>+24H</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-primary" /> Surface & Convective Metrics
+                  </span>
+                  {profileData?.nearest_grid && (
+                    <span className="font-mono text-[10px] text-muted-foreground/80">
+                      Grid: {profileData.nearest_grid.lat.toFixed(2)}°N,{" "}
+                      {profileData.nearest_grid.lon.toFixed(2)}°E
                     </span>
-                  </div>
-                  <span className="text-[11px] sm:text-xs text-muted-foreground">
-                    {timeText}, {dateText}
-                  </span>
+                  )}
                 </div>
 
-                {/* Slider and -1h / +1h buttons */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={hour <= 0}
-                    onClick={() => setHour(Math.max(0, hour - 1))}
-                    className="text-[10px] px-2.5 py-1.5 rounded-lg bg-foreground/10 hover:bg-foreground/20 text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0 font-bold"
-                    title="Previous forecast hour (-1h)"
-                  >
-                    -1h
-                  </button>
-                  <input
-                    type="range"
-                    min="0"
-                    max="24"
-                    step="1"
-                    value={hour}
-                    onChange={(e) => setHour(Number(e.target.value))}
-                    className="w-full accent-primary cursor-pointer h-2 rounded-lg bg-foreground/10"
-                  />
-                  <button
-                    type="button"
-                    disabled={hour >= 24}
-                    onClick={() => setHour(Math.min(24, hour + 1))}
-                    className="text-[10px] px-2.5 py-1.5 rounded-lg bg-foreground/10 hover:bg-foreground/20 text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none transition-colors shrink-0 font-bold"
-                    title="Next forecast hour (+1h)"
-                  >
-                    +1h
-                  </button>
-                </div>
-
-                {/* Milestone Tick Labels */}
-                <div className="flex justify-between font-mono text-[9px] uppercase tracking-widest text-muted-foreground px-1">
-                  <span className={hour === 0 ? "text-primary font-bold" : ""}>NOW</span>
-                  <span className={hour === 6 ? "text-primary font-bold" : ""}>+6H</span>
-                  <span className={hour === 12 ? "text-primary font-bold" : ""}>+12H</span>
-                  <span className={hour === 18 ? "text-primary font-bold" : ""}>+18H</span>
-                  <span className={hour === 24 ? "text-primary font-bold" : ""}>+24H</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                  <Activity className="h-4 w-4 text-primary" /> Surface & Convective Metrics
-                </span>
-                {profileData?.nearest_grid && (
-                  <span className="font-mono text-[10px] text-muted-foreground/80">
-                    Grid: {profileData.nearest_grid.lat.toFixed(2)}°N, {profileData.nearest_grid.lon.toFixed(2)}°E
-                  </span>
-                )}
-              </div>
-
-              {/* Surface Weather Summary Grid */}
-              <div id="tour-pin-metrics">
-                {profileData?.surface ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 font-mono text-xs">
-                    <div className="rounded-xl border border-border/50 bg-foreground/5 p-3">
-                      <span className="text-[10px] text-muted-foreground uppercase block">
-                        Surface Temp
-                      </span>
-                      <span className="text-base font-bold text-foreground mt-1 block">
-                        {profileData.surface.t2m ?? "--"}°C
-                      </span>
-                    </div>
-                    <div className="rounded-xl border border-border/50 bg-foreground/5 p-3">
-                      <span className="text-[10px] text-muted-foreground uppercase block">
-                        Humidity (RH)
-                      </span>
-                      <span className="text-base font-bold text-cyan-400 mt-1 block">
-                        {profileData.surface.rh ?? "--"}%
-                      </span>
-                    </div>
-                    <div className="rounded-xl border border-border/50 bg-foreground/5 p-3">
-                      <span className="text-[10px] text-muted-foreground uppercase block">
-                        10m Wind
-                      </span>
-                      <span className="text-base font-bold text-emerald-400 mt-1 block">
-                        {profileData.surface.u10 !== undefined
-                          ? (() => {
-                              const u = profileData.surface.u10,
-                                v = profileData.surface.v10 || 0;
-                              const dirDeg = Math.round(
-                                ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360,
-                              );
-                              const spd = Math.round(Math.hypot(u, v) * 3.6);
-                              return `${spd} km/h ${dirDeg}°`;
-                            })()
-                          : "--"}
-                      </span>
-                    </div>
-                    <div className="rounded-xl border border-border/50 bg-foreground/5 p-3">
-                      <span className="text-[10px] text-muted-foreground uppercase block">
-                        Rain Rate
-                      </span>
-                      <span className="text-base font-bold text-blue-400 mt-1 block">
-                        {profileData.surface.precip ?? 0} mm/h
-                      </span>
-                    </div>
-                    <div className="rounded-xl border border-border/50 bg-foreground/5 p-3">
-                      <span className="text-[10px] text-muted-foreground uppercase block">
-                        Cloud Cover
-                      </span>
-                      <span className="text-base font-bold text-slate-200 mt-1 block">
-                        {profileData.surface.clouds ?? 0}%
-                      </span>
-                    </div>
-                    <div className="rounded-xl border border-border/50 bg-foreground/5 p-3">
-                      <span className="text-[10px] text-muted-foreground uppercase block">
-                        Visibility
-                      </span>
-                      <span className="text-base font-bold text-foreground mt-1 block">
-                        {profileData.surface.visibility_km ?? 12.4} km
-                      </span>
-                    </div>
-                    <div className="rounded-xl border border-border/50 bg-foreground/5 p-3 col-span-2 sm:col-span-1 xl:col-span-2">
-                      <span className="text-[10px] text-muted-foreground uppercase block">
-                        Convective CAPE
-                      </span>
-                      <span className="text-base font-bold text-purple-400 mt-1 block">
-                        {profileData.surface.cape ?? 0} J/kg
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 font-mono text-xs">
-                    {Array.from({ length: 7 }).map((_, i) => (
-                      <div
-                        key={i}
-                        className="rounded-xl border border-border/50 bg-foreground/5 p-3 h-16 animate-pulse"
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Probability of Detection (PoD) Cards */}
-              <div id="tour-pin-pod">
-                {profileData?.pod ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
-                    {/* Lightning PoD Card */}
-                    <div className="rounded-2xl border border-border/60 bg-foreground/5 p-4 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Zap className="h-4 w-4 text-yellow-400" />
-                          <span className="font-bold text-foreground uppercase tracking-wider text-xs">
-                            Lightning PoD
-                          </span>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-lg text-xs font-bold ${profileData.pod.lightning.pod >= 50 ? "bg-red-500/30 text-red-300 border border-red-500/50" : profileData.pod.lightning.pod >= 25 ? "bg-yellow-500/30 text-yellow-300 border border-yellow-500/50" : "bg-white/10 text-white/70"}`}
-                        >
-                          {profileData.pod.lightning.pod}% · {profileData.pod.lightning.level}
+                {/* Surface Weather Summary Grid */}
+                <div id="tour-pin-metrics">
+                  {profileData?.surface ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 font-mono text-xs">
+                      <div className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 shadow-md">
+                        <span className="text-[10px] text-muted-foreground uppercase block">
+                          Surface Temp
+                        </span>
+                        <span className="text-base font-bold text-foreground mt-1 block">
+                          {profileData.surface.t2m ?? "--"}°C
                         </span>
                       </div>
-                      <p className="text-[11px] text-muted-foreground font-sans">
-                        Evaluated from convective available potential energy (CAPE:{" "}
-                        {profileData.pod.lightning.cape_jkg} J/kg), precipitation downdrafts (
-                        {profileData.pod.lightning.precip_mmh} mm/h), and deep cumulonimbus cloud
-                        presence.
-                      </p>
-                    </div>
-
-                    {/* Rainbow PoD Card */}
-                    <div className="rounded-2xl border border-border/60 bg-foreground/5 p-4 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Sparkles className="h-4 w-4 text-pink-400" />
-                          <span className="font-bold text-foreground uppercase tracking-wider text-xs">
-                            Rainbow PoD
-                          </span>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-lg text-xs font-bold ${profileData.pod.rainbow.pod >= 50 ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50" : profileData.pod.rainbow.pod >= 25 ? "bg-cyan-500/30 text-cyan-300 border border-cyan-500/50" : "bg-white/10 text-white/70"}`}
-                        >
-                          {profileData.pod.rainbow.pod}% · {profileData.pod.rainbow.level}
+                      <div className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 shadow-md">
+                        <span className="text-[10px] text-muted-foreground uppercase block">
+                          Humidity (RH)
+                        </span>
+                        <span className="text-base font-bold text-cyan-400 mt-1 block">
+                          {profileData.surface.rh ?? "--"}%
                         </span>
                       </div>
-                      <p className="text-[11px] text-muted-foreground font-sans">
-                        Primary optical refraction condition: Sun elevation{" "}
-                        {profileData.pod.rainbow.sun_elevation_deg}° (critical limit 42°). Look
-                        towards <strong>{profileData.pod.rainbow.direction_label}</strong> with
-                        active rain and broken sunlight.
-                      </p>
+                      <div className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 shadow-md">
+                        <span className="text-[10px] text-muted-foreground uppercase block">
+                          10m Wind
+                        </span>
+                        <span className="text-base font-bold text-emerald-400 mt-1 block">
+                          {profileData.surface.u10 !== undefined
+                            ? (() => {
+                                const u = profileData.surface.u10,
+                                  v = profileData.surface.v10 || 0;
+                                const dirDeg = Math.round(
+                                  ((Math.atan2(-u, -v) * 180) / Math.PI + 360) % 360,
+                                );
+                                const spd = Math.round(Math.hypot(u, v) * 3.6);
+                                return `${spd} km/h ${dirDeg}°`;
+                              })()
+                            : "--"}
+                        </span>
+                      </div>
+                      <div className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 shadow-md">
+                        <span className="text-[10px] text-muted-foreground uppercase block">
+                          Rain Rate
+                        </span>
+                        <span className="text-base font-bold text-blue-400 mt-1 block">
+                          {profileData.surface.precip ?? 0} mm/h
+                        </span>
+                      </div>
+                      <div className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 shadow-md">
+                        <span className="text-[10px] text-muted-foreground uppercase block">
+                          Cloud Cover
+                        </span>
+                        <span className="text-base font-bold text-slate-200 mt-1 block">
+                          {profileData.surface.clouds ?? 0}%
+                        </span>
+                      </div>
+                      <div className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 shadow-md">
+                        <span className="text-[10px] text-muted-foreground uppercase block">
+                          Visibility
+                        </span>
+                        <span className="text-base font-bold text-foreground mt-1 block">
+                          {profileData.surface.visibility_km ?? 12.4} km
+                        </span>
+                      </div>
+                      <div className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 shadow-md col-span-2 sm:col-span-1 xl:col-span-2">
+                        <span className="text-[10px] text-muted-foreground uppercase block">
+                          Convective CAPE
+                        </span>
+                        <span className="text-base font-bold text-purple-400 mt-1 block">
+                          {profileData.surface.cape ?? 0} J/kg
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
-                    <div className="rounded-2xl border border-border/60 bg-foreground/5 p-4 h-24 animate-pulse" />
-                    <div className="rounded-2xl border border-border/60 bg-foreground/5 p-4 h-24 animate-pulse" />
-                  </div>
-                )}
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 font-mono text-xs">
+                      {Array.from({ length: 7 }).map((_, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-3 h-16 animate-pulse"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Probability of Detection (PoD) Cards */}
+                <div id="tour-pin-pod">
+                  {profileData?.pod ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
+                      {/* Lightning PoD Card */}
+                      <div className="rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg p-4 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <Zap className="h-4 w-4 text-yellow-400" />
+                            <span className="font-bold text-foreground uppercase tracking-wider text-xs">
+                              Lightning PoD
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-xs font-bold ${profileData.pod.lightning.pod >= 50 ? "bg-red-500/30 text-red-300 border border-red-500/50" : profileData.pod.lightning.pod >= 25 ? "bg-yellow-500/30 text-yellow-300 border border-yellow-500/50" : "bg-white/10 text-white/70"}`}
+                          >
+                            {profileData.pod.lightning.pod}% · {profileData.pod.lightning.level}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground font-sans">
+                          Evaluated from convective available potential energy (CAPE:{" "}
+                          {profileData.pod.lightning.cape_jkg} J/kg), precipitation downdrafts (
+                          {profileData.pod.lightning.precip_mmh} mm/h), and deep cumulonimbus cloud
+                          presence.
+                        </p>
+                      </div>
+
+                      {/* Rainbow PoD Card */}
+                      <div className="rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg p-4 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <Sparkles className="h-4 w-4 text-pink-400" />
+                            <span className="font-bold text-foreground uppercase tracking-wider text-xs">
+                              Rainbow PoD
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-xs font-bold ${profileData.pod.rainbow.pod >= 50 ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/50" : profileData.pod.rainbow.pod >= 25 ? "bg-cyan-500/30 text-cyan-300 border border-cyan-500/50" : "bg-white/10 text-white/70"}`}
+                          >
+                            {profileData.pod.rainbow.pod}% · {profileData.pod.rainbow.level}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground font-sans">
+                          Primary optical refraction condition: Sun elevation{" "}
+                          {profileData.pod.rainbow.sun_elevation_deg}° (critical limit 42°). Look
+                          towards <strong>{profileData.pod.rainbow.direction_label}</strong> with
+                          active rain and broken sunlight.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
+                      <div className="rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-4 h-24 animate-pulse" />
+                      <div className="rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl p-4 h-24 animate-pulse" />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* ── RIGHT SIDE: Vertical Sounding Chart ── */}
+              <div
+                className={`lg:col-span-6 xl:col-span-6 flex flex-col h-full min-h-0 overflow-hidden ${
+                  mobilePinTab === "overview" ? "hidden lg:flex" : "flex"
+                }`}
+              >
+                <div id="tour-pin-sounding" className="w-full h-full flex-1 min-h-0 flex flex-col">
+                  {profileData?.sounding && profileData.sounding.length > 0 ? (
+                    <SoundingChart sounding={profileData.sounding} />
+                  ) : (
+                    <div className="flex-1 min-h-0 flex items-center justify-center rounded-2xl border border-dashed border-white/20 bg-white/[0.07] backdrop-blur-xl p-4">
+                      <span className="font-mono text-xs text-muted-foreground animate-pulse">
+                        Loading Vertical Sounding Data...
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* ── RIGHT SIDE: Vertical Sounding Chart ── */}
-            <div
-              className={`lg:col-span-6 xl:col-span-6 flex flex-col h-full min-h-0 overflow-hidden ${
-                mobilePinTab === "overview" ? "hidden lg:flex" : "flex"
-              }`}
-            >
-              <div id="tour-pin-sounding" className="w-full h-full flex-1 min-h-0 flex flex-col">
-                {profileData?.sounding && profileData.sounding.length > 0 ? (
-                  <SoundingChart sounding={profileData.sounding} />
-                ) : (
-                  <div className="flex-1 min-h-0 flex items-center justify-center rounded-2xl border border-dashed border-border/60 bg-foreground/5 p-4">
-                    <span className="font-mono text-xs text-muted-foreground animate-pulse">
-                      Loading Vertical Sounding Data...
-                    </span>
-                  </div>
-                )}
-              </div>
+            {/* Mobile Tab Switcher (Docked at the bottom for thumb friendliness) */}
+            <div className="flex lg:hidden items-center justify-center p-1 rounded-xl bg-white/[0.06] border border-white/15 font-mono text-xs shrink-0 mt-2">
+              <button
+                type="button"
+                onClick={() => setMobilePinTab("overview")}
+                className={`flex-1 py-2 px-3 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  mobilePinTab === "overview"
+                    ? "bg-primary text-primary-foreground shadow-md"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" /> Overview
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobilePinTab("chart")}
+                className={`flex-1 py-2 px-3 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
+                  mobilePinTab === "chart"
+                    ? "bg-primary text-primary-foreground shadow-md"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Thermometer className="h-3.5 w-3.5" /> Sounding Chart
+              </button>
             </div>
-          </div>
-
-          {/* Mobile Tab Switcher (Docked at the bottom for thumb friendliness) */}
-          <div className="flex lg:hidden items-center justify-center p-1 rounded-xl bg-foreground/5 border border-border/50 font-mono text-xs shrink-0 mt-2">
-            <button
-              type="button"
-              onClick={() => setMobilePinTab("overview")}
-              className={`flex-1 py-2 px-3 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
-                mobilePinTab === "overview"
-                  ? "bg-primary text-primary-foreground shadow-md"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Activity className="h-3.5 w-3.5" /> Overview
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobilePinTab("chart")}
-              className={`flex-1 py-2 px-3 rounded-lg font-bold transition-all flex items-center justify-center gap-1.5 ${
-                mobilePinTab === "chart"
-                  ? "bg-primary text-primary-foreground shadow-md"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Thermometer className="h-3.5 w-3.5" /> Sounding Chart
-            </button>
           </div>
         </div>
       )}
@@ -965,7 +970,9 @@ function AtmosphericFinder() {
                         title="Precipitation Radar Heatmap"
                       >
                         <CloudRain className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />{" "}
-                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">Rain</span>
+                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">
+                          Rain
+                        </span>
                       </button>
 
                       {/* Scalar Heatmap: Temp (mutually exclusive) */}
@@ -976,7 +983,9 @@ function AtmosphericFinder() {
                         title="Temperature Heatmap"
                       >
                         <Thermometer className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />{" "}
-                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">Temp</span>
+                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">
+                          Temp
+                        </span>
                       </button>
 
                       {/* Scalar Heatmap: Humidity (mutually exclusive) */}
@@ -987,7 +996,9 @@ function AtmosphericFinder() {
                         title="Relative Humidity Heatmap"
                       >
                         <Droplets className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />{" "}
-                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">Humid</span>
+                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">
+                          Humid
+                        </span>
                       </button>
 
                       {/* Clouds */}
@@ -998,7 +1009,9 @@ function AtmosphericFinder() {
                         title="Volumetric Clouds & Sky Canopy"
                       >
                         <Cloud className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />{" "}
-                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">Clouds</span>
+                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">
+                          Clouds
+                        </span>
                       </button>
 
                       {/* Wind */}
@@ -1009,7 +1022,9 @@ function AtmosphericFinder() {
                         title="Wind Streamline Vectors"
                       >
                         <Wind className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />{" "}
-                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">Wind</span>
+                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">
+                          Wind
+                        </span>
                       </button>
 
                       {/* Transparent Roads Overlay */}
@@ -1020,7 +1035,9 @@ function AtmosphericFinder() {
                         title="Transparent Roads & Highway Overlay"
                       >
                         <Layers className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />{" "}
-                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">Roads</span>
+                        <span className="text-[8.5px] sm:text-[10px] leading-none truncate max-w-full">
+                          Roads
+                        </span>
                       </button>
                     </div>
 
@@ -1060,30 +1077,85 @@ function AtmosphericFinder() {
             </button>
           </div>
 
-          {/* Bottom Dynamic Weather Ramps Legend */}
-          <div className="glass-pill pointer-events-auto flex flex-nowrap justify-center items-center gap-3 sm:gap-6 px-3.5 sm:px-5 py-1.5 sm:py-2 text-[9.5px] sm:text-[10px] font-mono text-muted-foreground shadow-xl max-w-full overflow-x-auto no-scrollbar">
-            {layerToggles.rain && (
-              <div className="flex items-center gap-2 shrink-0">
-                <span>Rain (mm/h)</span>
-                <div className="h-1.5 sm:h-2 w-16 sm:w-20 rounded-full bg-gradient-to-r from-blue-500 via-emerald-400 via-yellow-400 to-red-500" />
-              </div>
-            )}
+          {/* Bottom Dynamic Weather Ramps Legend with Explicit Values & Color Ranges */}
+          <div className="pointer-events-auto rounded-2xl border border-white/25 bg-slate-900/45 backdrop-blur-3xl px-4 py-2.5 text-foreground shadow-2xl max-w-full overflow-x-auto no-scrollbar shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex flex-col gap-2 min-w-[300px] sm:min-w-[420px]">
             {layerToggles.temp && (
-              <div className="flex items-center gap-2 shrink-0">
-                <span>Temp (°C)</span>
-                <div className="h-1.5 sm:h-2 w-16 sm:w-20 rounded-full bg-gradient-to-r from-blue-700 via-cyan-400 via-emerald-400 via-amber-400 to-red-600" />
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between font-mono text-[10px] sm:text-[11px] font-bold">
+                  <span className="flex items-center gap-1.5 text-amber-300">
+                    <Thermometer className="h-3.5 w-3.5 text-amber-400" /> Temperature Heatmap (°C)
+                  </span>
+                  <span className="text-[9px] text-muted-foreground uppercase tracking-widest font-normal">
+                    Model Scale
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-gradient-to-r from-blue-900 via-cyan-400 via-emerald-400 via-yellow-400 to-red-500 border border-white/20 shadow-inner" />
+                <div className="flex justify-between font-mono text-[9px] text-muted-foreground font-semibold px-0.5">
+                  <span className="text-blue-300">&lt;0°C (Freezing)</span>
+                  <span className="text-cyan-300">12°C (Cool)</span>
+                  <span className="text-emerald-300">22°C (Mild)</span>
+                  <span className="text-yellow-300">30°C (Warm)</span>
+                  <span className="text-red-400">&gt;30°C (Hot)</span>
+                </div>
               </div>
             )}
+
+            {layerToggles.rain && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between font-mono text-[10px] sm:text-[11px] font-bold">
+                  <span className="flex items-center gap-1.5 text-blue-300">
+                    <CloudRain className="h-3.5 w-3.5 text-blue-400" /> Rain Rate Heatmap (mm/h)
+                  </span>
+                  <span className="text-[9px] text-muted-foreground uppercase tracking-widest font-normal">
+                    Precipitation
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-gradient-to-r from-sky-400 via-emerald-400 via-yellow-400 to-red-500 border border-white/20 shadow-inner" />
+                <div className="flex justify-between font-mono text-[9px] text-muted-foreground font-semibold px-0.5">
+                  <span className="text-sky-300">0.1 mm (Light)</span>
+                  <span className="text-emerald-300">0.5 mm (Mod)</span>
+                  <span className="text-yellow-300">2.0 mm (Heavy)</span>
+                  <span className="text-red-400">&gt;6.0 mm/h (Downpour)</span>
+                </div>
+              </div>
+            )}
+
             {layerToggles.humidity && (
-              <div className="flex items-center gap-2 shrink-0">
-                <span>Humidity (RH)</span>
-                <div className="h-1.5 sm:h-2 w-16 sm:w-20 rounded-full bg-gradient-to-r from-amber-500 via-cyan-400 via-blue-500 to-purple-600" />
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between font-mono text-[10px] sm:text-[11px] font-bold">
+                  <span className="flex items-center gap-1.5 text-cyan-300">
+                    <Droplets className="h-3.5 w-3.5 text-cyan-400" /> Relative Humidity Heatmap
+                    (RH)
+                  </span>
+                  <span className="text-[9px] text-muted-foreground uppercase tracking-widest font-normal">
+                    Moisture
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-gradient-to-r from-amber-500 via-cyan-400 via-blue-600 to-purple-600 border border-white/20 shadow-inner" />
+                <div className="flex justify-between font-mono text-[9px] text-muted-foreground font-semibold px-0.5">
+                  <span className="text-amber-300">&lt;40% (Dry)</span>
+                  <span className="text-cyan-300">60% (Mod)</span>
+                  <span className="text-blue-300">80% (Moist)</span>
+                  <span className="text-purple-300">100% (Saturated)</span>
+                </div>
               </div>
             )}
-            <div className="flex items-center gap-2 shrink-0">
-              <span>Wind</span>
-              <div className="h-1.5 sm:h-2 w-14 sm:w-16 rounded-full bg-gradient-to-r from-teal-400 via-yellow-400 to-rose-500" />
-            </div>
+
+            {layerToggles.wind && (
+              <div className="flex flex-col gap-1 pt-1 border-t border-white/10">
+                <div className="flex items-center justify-between font-mono text-[9.5px] sm:text-[10px]">
+                  <span className="flex items-center gap-1.5 text-emerald-300 font-bold">
+                    <Wind className="h-3 w-3 text-emerald-400" /> Wind Vectors (km/h)
+                  </span>
+                  <div className="flex items-center gap-2 text-[9px] font-mono font-semibold">
+                    <span className="text-emerald-400">&lt;5 km/h</span>
+                    <span className="text-sky-300">5-10</span>
+                    <span className="text-yellow-300">10-15</span>
+                    <span className="text-rose-400">&gt;15 km/h</span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -1091,13 +1163,20 @@ function AtmosphericFinder() {
       {/* Settings Glass Modal Overlay */}
       <SettingsModal
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        onClose={handleCloseSettings}
         onStartTour={() => {
-          setSettingsOpen(false);
+          handleCloseSettings();
           handleRunTour();
         }}
         forecastModel={forecastModel}
-        onForecastModelChange={(model) => setForecastModel(model)}
+        onForecastModelChange={(model) => {
+          setForecastModel(model);
+          try {
+            localStorage.setItem("nimbus_forecast_model", model);
+          } catch {
+            /* empty */
+          }
+        }}
       />
     </main>
   );

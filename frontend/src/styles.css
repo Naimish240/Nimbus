@@ -58,7 +58,7 @@
   --border: oklch(1 0 0 / 0.15);
   --input: oklch(1 0 0 / 0.15);
   --ring: oklch(1 0 0 / 0.4);
-  --panel: oklch(0 0 0 / 0.65);
+  --panel: oklch(0.22 0.03 250 / 0.45);
   --panel-foreground: oklch(0.98 0 0);
   --grid-line: oklch(1 0 0 / 0.1);
 }
@@ -562,14 +562,14 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* ── Driver.js Glass UI Theme ────────────────────────────────────────────── */
 .driver-popover {
-  background: color-mix(in oklab, var(--panel) 85%, transparent) !important;
+  background: rgba(15, 23, 42, 0.75) !important;
   backdrop-filter: blur(28px) saturate(1.8) !important;
   -webkit-backdrop-filter: blur(28px) saturate(1.8) !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border: 1px solid rgba(255, 255, 255, 0.25) !important;
   border-radius: 1.25rem !important;
   box-shadow:
-    0 20px 45px -12px oklch(0 0 0 / 0.7),
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.2) !important;
+    0 25px 50px -12px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.3) !important;
   color: var(--foreground) !important;
   font-family: var(--font-sans) !important;
   max-width: min(340px, calc(100vw - 2rem)) !important;

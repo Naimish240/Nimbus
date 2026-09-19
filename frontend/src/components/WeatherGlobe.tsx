@@ -135,6 +135,35 @@ function buildPrecipCanvas(
     ctx.beginPath();
     ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
     ctx.fill();
+
+    // Isohyet Contour Lines
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, r * 0.55, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Precip Value Badge
+    const tagText = `${val.toFixed(1)}mm`;
+    ctx.font = "bold 12px monospace";
+    const tw = ctx.measureText(tagText).width;
+    const boxW = tw + 12;
+    const boxH = 18;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(pt.x - boxW / 2, pt.y - boxH / 2, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#38bdf8";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tagText, pt.x, pt.y + 0.5);
   }
 
   return canvas;
@@ -199,6 +228,42 @@ function buildTempCanvas(
     ctx.beginPath();
     ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
     ctx.fill();
+
+    // Isothermal Contour Lines (Dashed concentric isolines)
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.4)";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, r * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+    ctx.lineWidth = 1.0;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, r * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Temperature Numerical Pill Badge
+    const tagText = `${t.toFixed(1)}°C`;
+    ctx.font = "bold 13px monospace";
+    const tw = ctx.measureText(tagText).width;
+    const boxW = tw + 14;
+    const boxH = 20;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.strokeStyle = t >= 30 ? "rgba(239, 68, 68, 0.8)" : t >= 22 ? "rgba(234, 179, 8, 0.8)" : "rgba(56, 189, 248, 0.8)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(pt.x - boxW / 2, pt.y - boxH / 2, boxW, boxH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = t >= 30 ? "#fca5a5" : t >= 22 ? "#fde047" : "#7dd3fc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tagText, pt.x, pt.y + 0.5);
   }
 
   return canvas;
@@ -261,6 +326,35 @@ function buildHumidityCanvas(
     ctx.beginPath();
     ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
     ctx.fill();
+
+    // Isohume Contour Lines
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, r * 0.55, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Humidity Value Badge
+    const tagText = `${Math.round(rh)}%`;
+    ctx.font = "bold 12px monospace";
+    const tw = ctx.measureText(tagText).width;
+    const boxW = tw + 12;
+    const boxH = 18;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.strokeStyle = "rgba(167, 139, 250, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(pt.x - boxW / 2, pt.y - boxH / 2, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#c084fc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tagText, pt.x, pt.y + 0.5);
   }
 
   return canvas;
@@ -337,7 +431,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     visibility,
     entry,
     layerToggles = defaultLayerToggles,
-    heatmapIntensity = 0.85,
+    heatmapIntensity = 0.60,
     onFeature,
     onLocation,
     onCameraMove,
@@ -980,7 +1074,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       viewer.scene.skyAtmosphere.brightnessShift = -0.18;
       viewer.scene.fog.enabled = true;
       viewer.scene.fog.density = 0.0002;
-      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
+      viewer.resolutionScale = Math.max(1.0, window.devicePixelRatio || 1);
 
               // Transparent Roads & Highway Overlay Layer (ArcGIS World Transportation)
         C.ArcGisMapServerImageryProvider.fromUrl(
@@ -1217,15 +1311,15 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
                   <div className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
                 </button>
                 {!placeBelow && (
-                  <div className="mt-1 h-2 w-2 rotate-45 border-r border-b border-white/20 bg-panel/85 backdrop-blur-2xl" />
+                  <div className="mt-1 h-2 w-2 rotate-45 border-r border-b border-white/25 bg-slate-900/45 backdrop-blur-3xl" />
                 )}
               </div>
             ) : (
               <div className="flex flex-col items-center">
                 {placeBelow && (
-                  <div className="mx-auto -mb-1.5 h-2.5 w-2.5 rotate-45 border-l border-t border-white/20 bg-panel/85 backdrop-blur-2xl z-10" />
+                  <div className="mx-auto -mb-1.5 h-2.5 w-2.5 rotate-45 border-l border-t border-white/25 bg-slate-900/45 backdrop-blur-3xl z-10" />
                 )}
-                <div className="pointer-events-auto rounded-2xl border border-white/20 bg-panel/85 p-2.5 sm:p-3 shadow-2xl backdrop-blur-2xl text-slate-100 min-w-[215px] max-w-[270px] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.15)]">
+                <div className="pointer-events-auto rounded-2xl border border-white/25 bg-slate-900/45 p-2.5 sm:p-3 shadow-2xl backdrop-blur-3xl text-slate-100 min-w-[215px] max-w-[270px] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)]">
                   <div className="flex items-center justify-between border-b border-white/10 pb-1.5 mb-2">
                     <div className="flex items-center gap-1.5">
                       <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -1351,7 +1445,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
                   )}
                 </div>
                 {!placeBelow && (
-                  <div className="mx-auto -mt-1.5 h-2.5 w-2.5 rotate-45 border-r border-b border-white/20 bg-panel/85 backdrop-blur-2xl z-10" />
+                  <div className="mx-auto -mt-1.5 h-2.5 w-2.5 rotate-45 border-r border-b border-white/25 bg-slate-900/45 backdrop-blur-3xl z-10" />
                 )}
               </div>
             )}
