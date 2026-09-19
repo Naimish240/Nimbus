@@ -1,10 +1,14 @@
 import React, { useState } from "react";
+import { Wind, Droplets } from "lucide-react";
 
 export interface SoundingPoint {
   alt_km: number;
   alt_mi: number;
   pressure_hpa: number | null;
   temp_c: number;
+  rh?: number | null;
+  wind_speed_kmh?: number | null;
+  wind_dir_deg?: number | null;
   layer: string;
 }
 
@@ -15,9 +19,9 @@ interface Props {
 export default function SoundingChart({ sounding }: Props) {
   const [activePoint, setActivePoint] = useState<SoundingPoint | null>(null);
 
-  const width = 340;
-  const height = 480;
-  const margin = { top: 25, right: 42, bottom: 35, left: 38 };
+  const width = 360;
+  const height = 460;
+  const margin = { top: 25, right: 46, bottom: 35, left: 42 };
 
   const innerWidth = width - margin.left - margin.right;
   const innerHeight = height - margin.top - margin.bottom;
@@ -30,18 +34,15 @@ export default function SoundingChart({ sounding }: Props) {
     return margin.left + ((clamped - minTemp) / (maxTemp - minTemp)) * innerWidth;
   };
 
-  // LOGARITHMIC Y SCALE:
-  // Split into Atmosphere (upper 82% of chart) and Soil (lower 18% of chart)
+  // Logarithmic altitude scale: Atmosphere (0 to 130 km) + Soil (0 to -2m)
   const scaleY = (alt_km: number) => {
     const groundY = margin.top + innerHeight * 0.82;
     if (alt_km >= 0) {
-      // Logarithmic scaling for atmosphere 0 to 130 km
       const normAtm = Math.log10(alt_km + 0.1) - Math.log10(0.1);
       const maxNormAtm = Math.log10(130 + 0.1) - Math.log10(0.1);
       const ratio = Math.max(0, Math.min(1, normAtm / maxNormAtm));
       return groundY - ratio * (innerHeight * 0.82);
     } else {
-      // Logarithmic scaling for soil depths 0 to -0.002 km (-2m)
       const depthM = Math.abs(alt_km) * 1000.0;
       const normSoil = Math.log10(depthM + 0.01) - Math.log10(0.01);
       const maxNormSoil = Math.log10(2.0 + 0.01) - Math.log10(0.01);
@@ -58,9 +59,9 @@ export default function SoundingChart({ sounding }: Props) {
     return index === 0 ? `M ${x} ${y}` : `${acc} L ${x} ${y}`;
   }, "");
 
-  // Y-axis ticks for logarithmic altitude & pressure levels
+  // Y-axis ticks for altitude & standard atmospheric pressure levels
   const yTicks = [
-    { alt_km: 130, labelLeft: "130km", labelRight: "1 hPa" },
+    { alt_km: 130, labelLeft: "130km", labelRight: "0.001" },
     { alt_km: 90, labelLeft: "90km", labelRight: "0.01" },
     { alt_km: 50, labelLeft: "50km", labelRight: "1 hPa" },
     { alt_km: 30, labelLeft: "30km", labelRight: "10 hPa" },
@@ -76,42 +77,66 @@ export default function SoundingChart({ sounding }: Props) {
 
   const xTicks = [-100, -80, -60, -40, -20, 0, 20, 40, 60];
 
+  const handlePointerCoord = (clientX: number, clientY: number, svg: SVGSVGElement) => {
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const ctm = svg.getScreenCTM();
+    if (ctm) {
+      const svgP = pt.matrixTransform(ctm.inverse());
+      const mouseY = svgP.y;
+      let closest: SoundingPoint | null = null;
+      let minDist = Infinity;
+      for (const p of sortedPoints) {
+        const py = scaleY(p.alt_km);
+        const dist = Math.abs(py - mouseY);
+        if (dist < minDist) {
+          minDist = dist;
+          closest = p;
+        }
+      }
+      if (closest) setActivePoint(closest);
+    }
+  };
+
   return (
-    <div className="relative w-full h-full flex flex-col flex-1 rounded-2xl bg-black/95 p-3 border border-border/60 shadow-2xl overflow-hidden font-mono select-none">
-      <div className="flex items-center justify-between text-[10px] text-muted-foreground font-semibold px-1 mb-1">
+    <div className="relative w-full h-full flex flex-col rounded-2xl bg-slate-900/40 backdrop-blur-3xl p-3 sm:p-4 border border-white/20 shadow-2xl overflow-hidden font-mono select-none min-h-0 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.2)]">
+      {/* Axis Units Header */}
+      <div className="shrink-0 flex items-center justify-between text-[10px] text-muted-foreground font-semibold px-1 mb-1">
         <span>Alt (km)</span>
-        <span className="text-primary tracking-widest uppercase font-bold">Log Sounding Profile</span>
-        <span>P (hPa)</span>
+        <span className="text-muted-foreground tracking-wider uppercase text-[9px]">
+          Logarithmic Height vs Temp
+        </span>
+        <span>Pressure</span>
       </div>
 
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-auto overflow-visible cursor-crosshair"
-        onMouseMove={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const mouseY = (e.clientY - rect.top) * (height / rect.height);
-          let closest: SoundingPoint | null = null;
-          let minDist = Infinity;
-          for (const pt of sortedPoints) {
-            const py = scaleY(pt.alt_km);
-            const dist = Math.abs(py - mouseY);
-            if (dist < minDist) {
-              minDist = dist;
-              closest = pt;
-            }
-          }
-          if (closest) setActivePoint(closest);
-        }}
-        onMouseLeave={() => setActivePoint(null)}
-      >
+      {/* Main SVG Sounding Graph Container */}
+      <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden my-1">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="xMidYMid meet"
+          className="w-full h-full max-h-full overflow-visible cursor-crosshair touch-none"
+          onMouseMove={(e) => handlePointerCoord(e.clientX, e.clientY, e.currentTarget)}
+          onMouseLeave={() => setActivePoint(null)}
+          onTouchStart={(e) => {
+            const touch = e.touches[0];
+            if (touch) handlePointerCoord(touch.clientX, touch.clientY, e.currentTarget);
+          }}
+          onTouchMove={(e) => {
+            const touch = e.touches[0];
+            if (touch) handlePointerCoord(touch.clientX, touch.clientY, e.currentTarget);
+          }}
+        >
+          {/* Full transparent touch hitbox to capture pointer events anywhere on canvas */}
+          <rect x="0" y="0" width={width} height={height} fill="transparent" />
         <defs>
           <linearGradient id="skyGradient" x1="0" y1="1" x2="0" y2="0">
-            <stop offset="0%" stopColor="#1f140a" /> {/* Deep Soil */}
-            <stop offset="18%" stopColor="#311e10" /> {/* Topsoil */}
-            <stop offset="20%" stopColor="#0c2d48" opacity="0.9" /> {/* Troposphere */}
-            <stop offset="45%" stopColor="#06192d" /> {/* Tropopause */}
-            <stop offset="70%" stopColor="#020a14" /> {/* Stratosphere */}
-            <stop offset="100%" stopColor="#000205" /> {/* Mesosphere / Space */}
+            <stop offset="0%" stopColor="#1f140a" />
+            <stop offset="18%" stopColor="#311e10" />
+            <stop offset="20%" stopColor="#0c2d48" opacity="0.9" />
+            <stop offset="45%" stopColor="#06192d" />
+            <stop offset="70%" stopColor="#020a14" />
+            <stop offset="100%" stopColor="#000205" />
           </linearGradient>
 
           <filter id="yellowGlow" x="-20%" y="-20%" width="140%" height="140%">
@@ -130,7 +155,7 @@ export default function SoundingChart({ sounding }: Props) {
           width={innerWidth}
           height={innerHeight}
           fill="url(#skyGradient)"
-          rx="6"
+          rx="8"
         />
 
         {/* Surface Ground Baseline */}
@@ -147,6 +172,21 @@ export default function SoundingChart({ sounding }: Props) {
           Ground Level (0m)
         </text>
 
+        {/* 0°C Freezing Isotherm (Vertical Dashed Cyan Line) */}
+        <line
+          x1={scaleX(0)}
+          y1={margin.top}
+          x2={scaleX(0)}
+          y2={height - margin.bottom}
+          stroke="#38bdf8"
+          strokeWidth="1.2"
+          strokeDasharray="3 3"
+          opacity="0.5"
+        />
+        <text x={scaleX(0) + 3} y={margin.top + 10} fill="#38bdf8" fontSize="7.5" fontWeight="bold">
+          0°C Freezing
+        </text>
+
         {/* Atmospheric Layer Band Labels */}
         {/* Tropopause ~11-14km */}
         <rect
@@ -157,7 +197,13 @@ export default function SoundingChart({ sounding }: Props) {
           fill="#38bdf8"
           opacity="0.16"
         />
-        <text x={margin.left + 8} y={scaleY(12.5) + 3} fill="#7dd3fc" fontSize="9" fontWeight="bold">
+        <text
+          x={margin.left + 8}
+          y={scaleY(12.5) + 3}
+          fill="#7dd3fc"
+          fontSize="9"
+          fontWeight="bold"
+        >
           Tropopause
         </text>
 
@@ -170,7 +216,13 @@ export default function SoundingChart({ sounding }: Props) {
           fill="#cbd5e1"
           opacity="0.14"
         />
-        <text x={margin.left + 8} y={scaleY(49.5) + 3} fill="#e2e8f0" fontSize="9" fontWeight="bold">
+        <text
+          x={margin.left + 8}
+          y={scaleY(49.5) + 3}
+          fill="#e2e8f0"
+          fontSize="9"
+          fontWeight="bold"
+        >
           Stratopause
         </text>
 
@@ -183,21 +235,59 @@ export default function SoundingChart({ sounding }: Props) {
           fill="#cbd5e1"
           opacity="0.14"
         />
-        <text x={margin.left + 8} y={scaleY(85.5) + 3} fill="#e2e8f0" fontSize="9" fontWeight="bold">
+        <text
+          x={margin.left + 8}
+          y={scaleY(85.5) + 3}
+          fill="#e2e8f0"
+          fontSize="9"
+          fontWeight="bold"
+        >
           Mesopause
         </text>
 
         {/* Atmospheric Layer Labels */}
-        <text x={width / 2 + 10} y={scaleY(4)} fill="#38bdf8" fontSize="10" fontWeight="bold" textAnchor="middle" opacity="0.7">
+        <text
+          x={width / 2 + 10}
+          y={scaleY(4)}
+          fill="#38bdf8"
+          fontSize="10"
+          fontWeight="bold"
+          textAnchor="middle"
+          opacity="0.7"
+        >
           Troposphere
         </text>
-        <text x={width / 2 + 10} y={scaleY(28)} fill="#38bdf8" fontSize="10" fontWeight="bold" textAnchor="middle" opacity="0.7">
+        <text
+          x={width / 2 + 10}
+          y={scaleY(28)}
+          fill="#38bdf8"
+          fontSize="10"
+          fontWeight="bold"
+          textAnchor="middle"
+          opacity="0.7"
+        >
           Stratosphere
         </text>
-        <text x={width / 2 + 10} y={scaleY(68)} fill="#38bdf8" fontSize="10" fontWeight="bold" textAnchor="middle" opacity="0.7">
+        <text
+          x={width / 2 + 10}
+          y={scaleY(68)}
+          fill="#38bdf8"
+          fontSize="10"
+          fontWeight="bold"
+          textAnchor="middle"
+          opacity="0.7"
+        >
           Mesosphere
         </text>
-        <text x={width / 2 + 10} y={scaleY(115)} fill="#38bdf8" fontSize="10" fontWeight="bold" textAnchor="middle" opacity="0.7">
+        <text
+          x={width / 2 + 10}
+          y={scaleY(115)}
+          fill="#38bdf8"
+          fontSize="10"
+          fontWeight="bold"
+          textAnchor="middle"
+          opacity="0.7"
+        >
           Thermosphere
         </text>
 
@@ -214,12 +304,22 @@ export default function SoundingChart({ sounding }: Props) {
               strokeDasharray={tick.alt_km === 0 ? "none" : "2 3"}
               opacity={tick.alt_km === 0 ? "0.8" : "0.35"}
             />
-            {/* Left label: alt */}
-            <text x={margin.left - 4} y={scaleY(tick.alt_km) + 3} fill="#94a3b8" fontSize="8" textAnchor="end">
+            <text
+              x={margin.left - 4}
+              y={scaleY(tick.alt_km) + 3}
+              fill="#94a3b8"
+              fontSize="8"
+              textAnchor="end"
+            >
               {tick.labelLeft}
             </text>
-            {/* Right label: hPa / Soil */}
-            <text x={width - margin.right + 4} y={scaleY(tick.alt_km) + 3} fill="#94a3b8" fontSize="8" textAnchor="start">
+            <text
+              x={width - margin.right + 4}
+              y={scaleY(tick.alt_km) + 3}
+              fill="#94a3b8"
+              fontSize="8"
+              textAnchor="start"
+            >
               {tick.labelRight}
             </text>
           </g>
@@ -238,7 +338,13 @@ export default function SoundingChart({ sounding }: Props) {
               strokeDasharray="2 3"
               opacity="0.3"
             />
-            <text x={scaleX(t)} y={height - margin.bottom + 14} fill="#94a3b8" fontSize="8" textAnchor="middle">
+            <text
+              x={scaleX(t)}
+              y={height - margin.bottom + 14}
+              fill="#94a3b8"
+              fontSize="8"
+              textAnchor="middle"
+            >
               {t}
             </text>
           </g>
@@ -303,33 +409,89 @@ export default function SoundingChart({ sounding }: Props) {
         )}
 
         {/* X-axis title */}
-        <text x={width / 2} y={height - 5} fill="#e2e8f0" fontSize="9" fontWeight="bold" textAnchor="middle">
+        <text
+          x={width / 2}
+          y={height - 5}
+          fill="#e2e8f0"
+          fontSize="9"
+          fontWeight="bold"
+          textAnchor="middle"
+        >
           Temperature °C
         </text>
       </svg>
+      </div>
 
-      {/* Hover Detail Card */}
+      {/* Detail Card with Multi-Parameter Sounding Metrics */}
       {activePoint ? (
-        <div className="mt-2 rounded-xl bg-foreground/10 p-2.5 backdrop-blur-md border border-primary/50 text-[11px] flex justify-between items-center transition-all animate-in fade-in duration-150">
-          <div>
+        <div className="shrink-0 mt-2 sm:mt-3 rounded-xl bg-white/[0.08] p-2.5 sm:p-3 backdrop-blur-xl border border-white/20 text-[11px] space-y-2 transition-all animate-in fade-in duration-150 shadow-lg">
+          <div className="flex justify-between items-center">
             <div className="flex items-center gap-1.5">
-              <span className={`h-2 w-2 rounded-full ${activePoint.alt_km < 0 ? "bg-orange-500" : "bg-yellow-400"}`} />
-              <span className="text-primary font-bold">{activePoint.layer}</span>
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${activePoint.alt_km < 0 ? "bg-orange-500" : "bg-yellow-400"}`}
+              />
+              <span className="text-primary font-bold text-xs">{activePoint.layer}</span>
             </div>
-            <div className="text-muted-foreground text-[9.5px] mt-0.5">
-              {activePoint.alt_km >= 0
-                ? `${activePoint.alt_km} km (${activePoint.alt_mi} mi)`
-                : `Soil Depth ${Math.abs(Math.round(activePoint.alt_km * 1000))} m`}
-              {activePoint.pressure_hpa && ` · ${Math.round(activePoint.pressure_hpa)} hPa`}
+            <div className="flex items-center gap-2">
+              <span className="text-lg sm:text-xl font-bold font-mono text-foreground">
+                {activePoint.temp_c}°C
+              </span>
+              <button
+                type="button"
+                onClick={() => setActivePoint(null)}
+                className="text-muted-foreground hover:text-foreground text-xs p-1 rounded hover:bg-foreground/10 leading-none"
+                title="Dismiss details"
+                aria-label="Dismiss details"
+              >
+                ✕
+              </button>
             </div>
           </div>
-          <div className="text-right">
-            <span className="text-xl font-bold font-mono text-foreground">{activePoint.temp_c}°C</span>
+
+          <div className="grid grid-cols-2 gap-2 text-[10px] text-muted-foreground pt-1 border-t border-border/40">
+            <div>
+              <span className="block text-[8.5px] uppercase tracking-wider">Altitude / Depth</span>
+              <span className="text-foreground font-semibold">
+                {activePoint.alt_km >= 0
+                  ? `${activePoint.alt_km} km (${activePoint.alt_mi} mi)`
+                  : `Soil ${Math.abs(Math.round(activePoint.alt_km * 1000))} m`}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[8.5px] uppercase tracking-wider">
+                Atmospheric Pressure
+              </span>
+              <span className="text-foreground font-semibold">
+                {activePoint.pressure_hpa
+                  ? `${Math.round(activePoint.pressure_hpa)} hPa`
+                  : "Subsurface Ground"}
+              </span>
+            </div>
+            {activePoint.rh !== undefined && activePoint.rh !== null && (
+              <div className="flex items-center gap-1">
+                <Droplets className="h-3 w-3 text-cyan-400 shrink-0" />
+                <span>
+                  RH: <strong className="text-foreground">{activePoint.rh}%</strong>
+                </span>
+              </div>
+            )}
+            {activePoint.wind_speed_kmh !== undefined && activePoint.wind_speed_kmh !== null && (
+              <div className="flex items-center gap-1">
+                <Wind className="h-3 w-3 text-emerald-400 shrink-0" />
+                <span>
+                  Wind:{" "}
+                  <strong className="text-foreground">
+                    {activePoint.wind_speed_kmh} km/h {activePoint.wind_dir_deg}°
+                  </strong>
+                </span>
+              </div>
+            )}
           </div>
         </div>
       ) : (
-        <div className="mt-2 text-center text-[10px] text-muted-foreground py-1">
-          Hover along graph points to inspect soil & atmospheric levels
+        <div className="shrink-0 mt-2 sm:mt-3 text-center text-[10px] text-muted-foreground py-1">
+          <span className="hidden sm:inline">Hover along</span>
+          <span className="sm:hidden">Tap or drag across</span> graph points to inspect temperature, pressure, humidity & wind
         </div>
       )}
     </div>

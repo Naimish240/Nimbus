@@ -5,9 +5,9 @@
 // ============================================================
 
 export const DEFAULT_API_BASE_URL =
-  (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL
-    ? (import.meta.env.VITE_API_URL as string).trim()
-    : "") || "https://nimbus-server.wayhike.com";
+  (typeof import.meta !== "undefined" && import.meta.env?.["VITE_API_URL"]
+    ? (import.meta.env["VITE_API_URL"] as string).trim()
+    : "") || "http://localhost:8000";
 
 export const STORAGE_KEY = "nimbus_api_base_url";
 

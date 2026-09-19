@@ -1,13 +1,13 @@
-import type { CapacitorConfig } from '@capacitor/cli';
+import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
-  appId: 'com.nimbus.app',
-  appName: 'nimbus',
-  webDir: 'dist',
+  appId: "com.nimbus.app",
+  appName: "nimbus",
+  webDir: "dist",
   server: {
-    androidScheme: 'http',
+    androidScheme: "http",
     cleartext: true,
-    allowNavigation: ['*'],
+    allowNavigation: ["*"],
   },
   plugins: {
     CapacitorHttp: {

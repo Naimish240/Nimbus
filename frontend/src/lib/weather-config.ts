@@ -1,9 +1,5 @@
 export type ModelId =
-  | "gfs_seamless"
-  | "ecmwf_ifs025"
-  | "icon_seamless"
-  | "gem_seamless"
-  | "meteofrance_seamless";
+  "gfs_seamless" | "ecmwf_ifs025" | "icon_seamless" | "gem_seamless" | "meteofrance_seamless";
 
 export const MODELS: { id: ModelId; label: string; agency: string; res: string }[] = [
   { id: "gfs_seamless", label: "NOAA GFS", agency: "NOAA / NCEP", res: "0.11–0.25°" },
@@ -76,7 +72,8 @@ export const VARIABLES: {
   },
 ];
 
-export type RegionId = "global" | "europe" | "north_america" | "asia" | "africa" | "south_america" | "oceania";
+export type RegionId =
+  "global" | "europe" | "north_america" | "asia" | "africa" | "south_america" | "oceania";
 
 export const REGIONS: {
   id: RegionId;
@@ -118,9 +115,5 @@ export function colorScale(stops: [number, string][], t: number): [number, numbe
 
 export function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
-  return [
-    parseInt(h.slice(0, 2), 16),
-    parseInt(h.slice(2, 4), 16),
-    parseInt(h.slice(4, 6), 16),
-  ];
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
 }

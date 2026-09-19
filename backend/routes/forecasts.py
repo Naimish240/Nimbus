@@ -41,6 +41,186 @@ def get_latest_base_dt(model: str):
                     latest_dt = dt
     return latest_dt
 
+import math
+
+def calc_solar_position(lat: float, lon: float, dt: datetime.datetime):
+    """
+    Computes solar elevation, solar azimuth, and antisolar azimuth in degrees
+    using the standard NOAA solar position algorithm.
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    else:
+        dt = dt.astimezone(datetime.timezone.utc)
+        
+    timetuple = dt.timetuple()
+    doy = timetuple.tm_yday
+    hour = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
+    
+    # Fractional year in radians
+    gamma = 2.0 * math.pi / 365.0 * (doy - 1 + (hour - 12.0) / 24.0)
+    
+    # Equation of time in minutes
+    eqtime = 229.18 * (0.000075 + 0.001868 * math.cos(gamma) - 0.032077 * math.sin(gamma)
+                       - 0.014615 * math.cos(2 * gamma) - 0.040849 * math.sin(2 * gamma))
+                       
+    # Solar declination angle in radians
+    decl = (0.006918 - 0.399912 * math.cos(gamma) + 0.070257 * math.sin(gamma)
+            - 0.006758 * math.cos(2 * gamma) + 0.000907 * math.sin(2 * gamma)
+            - 0.002697 * math.cos(3 * gamma) + 0.00148 * math.sin(3 * gamma))
+            
+    time_offset = eqtime + 4.0 * lon
+    tst = (hour * 60.0 + time_offset) % 1440.0
+    ha = math.radians((tst / 4.0) - 180.0)
+    
+    lat_rad = math.radians(lat)
+    
+    # Solar zenith angle
+    cos_zenith = math.sin(lat_rad) * math.sin(decl) + math.cos(lat_rad) * math.cos(decl) * math.cos(ha)
+    cos_zenith = max(-1.0, min(1.0, cos_zenith))
+    zenith = math.acos(cos_zenith)
+    elevation = 90.0 - math.degrees(zenith)
+    
+    # Solar azimuth angle
+    sin_zenith = math.sin(zenith)
+    if abs(sin_zenith) > 1e-4:
+        cos_azimuth = (math.sin(decl) - math.sin(lat_rad) * math.cos(zenith)) / (math.cos(lat_rad) * sin_zenith)
+        cos_azimuth = max(-1.0, min(1.0, cos_azimuth))
+        azimuth = math.degrees(math.acos(cos_azimuth))
+        if ha > 0:
+            azimuth = 360.0 - azimuth
+    else:
+        azimuth = 180.0
+        
+    antisolar_azimuth = (azimuth + 180.0) % 360.0
+    return round(elevation, 2), round(azimuth, 2), round(antisolar_azimuth, 2)
+
+def calc_pod_rainbow(precip: float, clouds: float, rh: float, sun_elevation: float, sun_azimuth: float):
+    """
+    Computes Rainbow Probability of Detection (0-100%) and geometry.
+    Primary rainbow forms when sun is above horizon and <= 42 deg,
+    water droplets are present, and cloud cover allows direct sunlight.
+    """
+    sun_valid = 0.0 < sun_elevation <= 42.0
+    as_az = round((sun_azimuth + 180.0) % 360.0, 1)
+    dir_label = f"{round(as_az)}°"
+
+    if not sun_valid:
+        reason = "Sun below horizon (night)" if sun_elevation <= 0.0 else "Sun is above 42° critical angle"
+        return {
+            "pod": 0,
+            "level": "None",
+            "sun_elevation_deg": sun_elevation,
+            "sun_azimuth_deg": sun_azimuth,
+            "antisolar_azimuth_deg": as_az,
+            "direction_label": dir_label,
+            "reason": reason,
+            "conditions": {
+                "sun_angle_valid": False,
+                "has_precipitation": bool(precip > 0.05),
+                "cloud_transparency_valid": bool(15.0 <= clouds <= 85.0)
+            }
+        }
+
+    # Elevation factor (peaks at 15-30 deg)
+    if 10.0 <= sun_elevation <= 32.0:
+        angle_score = 1.0
+    elif sun_elevation < 10.0:
+        angle_score = max(0.15, sun_elevation / 10.0)
+    else:
+        angle_score = max(0.05, (42.0 - sun_elevation) / 10.0)
+
+    # Precip / Droplet factor
+    if precip >= 1.0:
+        precip_score = 1.0
+    elif precip >= 0.1:
+        precip_score = 0.5 + (precip / 2.0)
+    elif rh >= 85.0:
+        precip_score = 0.25
+    else:
+        precip_score = 0.05
+
+    # Cloud cover factor: direct sun must shine through rain
+    if clouds > 92.0:
+        cloud_score = 0.05
+    elif 20.0 <= clouds <= 75.0:
+        cloud_score = 1.0
+    elif clouds < 20.0:
+        cloud_score = max(0.1, clouds / 20.0)
+    else:
+        cloud_score = max(0.1, (92.0 - clouds) / 17.0)
+
+    pod = int(round(angle_score * precip_score * cloud_score * 100))
+    pod = max(0, min(100, pod))
+    level = "High" if pod >= 50 else "Moderate" if pod >= 25 else "Low" if pod >= 10 else "Minimal"
+
+    return {
+        "pod": pod,
+        "level": level,
+        "sun_elevation_deg": sun_elevation,
+        "sun_azimuth_deg": sun_azimuth,
+        "antisolar_azimuth_deg": as_az,
+        "direction_label": dir_label,
+        "conditions": {
+            "sun_angle_valid": True,
+            "has_precipitation": bool(precip > 0.05),
+            "cloud_transparency_valid": bool(15.0 <= clouds <= 88.0)
+        }
+    }
+
+def calc_pod_lightning(cape: float, precip: float, clouds: float, t2m: float = None, t_atm: float = None):
+    """
+    Computes Lightning Probability of Detection (0-100%) based on CAPE convective
+    instability, convective precipitation rate, and cumulonimbus cloud depth.
+    """
+    if cape >= 2000.0:
+        cape_score = 1.0
+    elif cape >= 1000.0:
+        cape_score = 0.75 + (cape - 1000.0) / 4000.0
+    elif cape >= 400.0:
+        cape_score = 0.45 + (cape - 400.0) / 2000.0
+    elif cape >= 100.0:
+        cape_score = 0.20 + (cape - 100.0) / 1500.0
+    else:
+        if t2m is not None and t_atm is not None:
+            lapse = t2m - t_atm
+            cape_score = min(0.6, max(0.05, (lapse - 25.0) / 30.0))
+        else:
+            cape_score = 0.05
+
+    if precip >= 5.0:
+        precip_score = 1.0
+    elif precip >= 1.5:
+        precip_score = 0.6 + (precip - 1.5) / 8.75
+    elif precip >= 0.2:
+        precip_score = 0.25 + (precip - 0.2) / 3.7
+    else:
+        precip_score = 0.05
+
+    if clouds >= 70.0:
+        cloud_score = 1.0
+    elif clouds >= 40.0:
+        cloud_score = (clouds - 40.0) / 30.0
+    else:
+        cloud_score = 0.05
+
+    pod = int(round((0.55 * cape_score + 0.45 * precip_score) * cloud_score * 100))
+    pod = max(0, min(100, pod))
+    level = "Severe" if pod >= 75 else "High" if pod >= 50 else "Moderate" if pod >= 25 else "Low" if pod >= 10 else "Minimal"
+
+    return {
+        "pod": pod,
+        "level": level,
+        "cape_jkg": round(cape, 1),
+        "precip_mmh": round(precip, 2),
+        "clouds_pct": round(clouds, 1),
+        "conditions": {
+            "convective_instability": bool(cape >= 400.0 or cape_score >= 0.4),
+            "active_downdraft": bool(precip >= 1.0),
+            "cumulonimbus_present": bool(clouds >= 60.0)
+        }
+    }
+
 @router.get("/")
 async def list_forecasts(db: Session = Depends(get_db)):
     """
@@ -108,6 +288,7 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
         sounding_points = []
         surface = {}
         nearest_grid = None
+        isobaric_data = {}
         
         # We need to map variables we want to find in the datasets
         for ds in dss:
@@ -197,40 +378,37 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                 except Exception as e:
                     print("Profile surface 2m error:", e)
 
-            # 3. Atmosphere Pressure Levels
-            if 't' in ds and 'isobaricInhPa' in ds:
+            # 3. Atmosphere Pressure Levels - Collect isobaric variables
+            if 'isobaricInhPa' in ds:
                 try:
-                    t_sel = ds['t'].sel(latitude=lat, longitude=norm_lon, method='nearest')
                     levels = ds['isobaricInhPa'].values
-                    for p in (levels if hasattr(levels, '__iter__') else [levels]):
-                        val = t_sel.sel(isobaricInhPa=p).values
-                        if not np.isnan(val):
-                            p_float = float(p)
-                            alt_m = 44330.0 * (1.0 - (max(0.1, p_float) / 1013.25) ** 0.1903)
-                            alt_km = round(alt_m / 1000.0, 2)
-                            
-                            if alt_km < 12.0:
-                                layer_name = "Troposphere"
-                            elif alt_km < 14.0:
-                                layer_name = "Tropopause"
-                            elif alt_km < 50.0:
-                                layer_name = "Stratosphere"
-                            elif alt_km < 52.0:
-                                layer_name = "Stratopause"
-                            elif alt_km < 85.0:
-                                layer_name = "Mesosphere"
-                            else:
-                                layer_name = "Thermosphere"
-                                
-                            sounding_points.append({
-                                "alt_km": alt_km,
-                                "alt_mi": round(alt_km * 0.621371, 2),
-                                "pressure_hpa": p_float,
-                                "temp_c": round(float(val) - 273.15, 1),
-                                "layer": layer_name
-                            })
+                    levels_list = levels if hasattr(levels, '__iter__') else [levels]
+                    for p in levels_list:
+                        p_val = float(p)
+                        if p_val not in isobaric_data:
+                            isobaric_data[p_val] = {}
+                        if 't' in ds:
+                            try:
+                                val = ds['t'].sel(latitude=lat, longitude=norm_lon, isobaricInhPa=p, method='nearest').values
+                                if not np.isnan(val): isobaric_data[p_val]['t'] = float(val) - 273.15
+                            except Exception: pass
+                        if 'r' in ds:
+                            try:
+                                val = ds['r'].sel(latitude=lat, longitude=norm_lon, isobaricInhPa=p, method='nearest').values
+                                if not np.isnan(val): isobaric_data[p_val]['rh'] = float(val)
+                            except Exception: pass
+                        if 'u' in ds:
+                            try:
+                                val = ds['u'].sel(latitude=lat, longitude=norm_lon, isobaricInhPa=p, method='nearest').values
+                                if not np.isnan(val): isobaric_data[p_val]['u'] = float(val)
+                            except Exception: pass
+                        if 'v' in ds:
+                            try:
+                                val = ds['v'].sel(latitude=lat, longitude=norm_lon, isobaricInhPa=p, method='nearest').values
+                                if not np.isnan(val): isobaric_data[p_val]['v'] = float(val)
+                            except Exception: pass
                 except Exception as e:
-                    print("Profile atmosphere error:", e)
+                    print("Profile isobaric collection error:", e)
 
             # 4. 10m Wind
             if 'u10' in ds and 'v10' in ds:
@@ -283,20 +461,105 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                 except Exception:
                     pass
 
+            # 8. CAPE
+            if 'cape' in ds:
+                try:
+                    val = ds['cape'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    if not np.isnan(val):
+                        surface['cape'] = round(float(val), 1)
+                except Exception:
+                    pass
+
         # Cleanup in-memory datasets
         for ds in dss:
             ds.close()
+
+        # Assemble multi-parameter isobaric sounding points
+        sorted_p_levels = sorted(isobaric_data.keys(), reverse=True)
+        for p_float in sorted_p_levels:
+            data = isobaric_data[p_float]
+            if 't' not in data:
+                continue
+
+            alt_m = 44330.0 * (1.0 - (max(0.1, p_float) / 1013.25) ** 0.1903)
+            alt_km = round(alt_m / 1000.0, 2)
+
+            if alt_km < 12.0: layer_name = "Troposphere"
+            elif alt_km < 14.0: layer_name = "Tropopause"
+            elif alt_km < 50.0: layer_name = "Stratosphere"
+            elif alt_km < 52.0: layer_name = "Stratopause"
+            elif alt_km < 85.0: layer_name = "Mesosphere"
+            else: layer_name = "Thermosphere"
+
+            rh_val = round(data['rh'], 1) if 'rh' in data else None
+            w_spd = None
+            w_dir = None
+            if 'u' in data and 'v' in data:
+                u_val, v_val = data['u'], data['v']
+                w_spd = round(math.hypot(u_val, v_val) * 3.6, 1)
+                w_dir = int(round((math.atan2(-u_val, -v_val) * 180.0 / math.pi + 360.0) % 360.0))
+
+            sounding_points.append({
+                "alt_km": alt_km,
+                "alt_mi": round(alt_km * 0.621371, 2),
+                "pressure_hpa": p_float,
+                "temp_c": round(data['t'], 1),
+                "rh": rh_val,
+                "wind_speed_kmh": w_spd,
+                "wind_dir_deg": w_dir,
+                "layer": layer_name
+            })
+
+        # Sort sounding points from soil (negative km) up to thermosphere
+        sounding_points.sort(key=lambda pt: pt.get("alt_km", 0))
+
+        # Calculate PoD
+        target_datetime = datetime.datetime.fromtimestamp(target_dt, tz=datetime.timezone.utc)
+        sun_elev, sun_az, as_az = calc_solar_position(lat, lon, target_datetime)
+
+        precip_val = surface.get('precip', 0.0)
+        clouds_val = surface.get('clouds', 0.0)
+        rh_val = surface.get('rh', 50.0)
+        cape_val = surface.get('cape', 0.0)
+        t2m_val = surface.get('t2m', 15.0)
+
+        t_atm_val = None
+        if 500.0 in isobaric_data and 't' in isobaric_data[500.0]:
+            t_atm_val = isobaric_data[500.0]['t']
+
+        pod_data = {
+            "lightning": calc_pod_lightning(cape_val, precip_val, clouds_val, t2m_val, t_atm_val),
+            "rainbow": calc_pod_rainbow(precip_val, clouds_val, rh_val, sun_elev, sun_az)
+        }
 
         return {
             "model": model,
             "lat": lat,
             "lon": lon,
+            "target_time": target_datetime.isoformat(),
             "nearest_grid": nearest_grid,
             "surface": surface,
+            "pod": pod_data,
             "sounding": sounding_points
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/{model}/pod")
+async def get_detection_probabilities(model: str, lat: float, lon: float, target_time: str = None, db: Session = Depends(get_db)):
+    """
+    Dedicated endpoint to retrieve Lightning and Rainbow Probability of Detection (PoD)
+    and physical solar/optical conditions for a given location and timestamp.
+    """
+    profile = await get_location_profile(model, lat, lon, target_time, db)
+    return {
+        "model": model,
+        "lat": lat,
+        "lon": lon,
+        "target_time": profile.get("target_time"),
+        "pod": profile.get("pod"),
+        "surface": profile.get("surface")
+    }
 
 @router.get("/{model}/{region}")
 async def get_forecast_grid(model: str, region: str, target_time: str = None, min_lat: float = None, max_lat: float = None, min_lon: float = None, max_lon: float = None, zoom: int = None, wind_level: int = None, db: Session = Depends(get_db)):
@@ -309,6 +572,7 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
         else:
             target_dt = datetime.datetime.now(datetime.timezone.utc).timestamp()
             
+        target_datetime = datetime.datetime.fromtimestamp(target_dt, tz=datetime.timezone.utc)
         base_dt = get_latest_base_dt(model)
         if not base_dt:
             raise HTTPException(status_code=404, detail="No forecast data available")
@@ -507,6 +771,11 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
                     else:
                         thunder = bool(precip > 3.0 and t_atm is not None and t_atm < -10.0)
 
+                    # Lightning & Rainbow PoD for this grid point
+                    s_elev, s_az, as_az = calc_solar_position(float(lat), float(lon), target_datetime)
+                    p_rain = calc_pod_rainbow(round(precip, 2), round(clouds, 1), round(rh, 1), s_elev, s_az)
+                    p_ltng = calc_pod_lightning(cape_val, round(precip, 2), round(clouds, 1), round(temp - 273.15, 1), t_atm)
+
                     if temp is not None:
                         data_points.append({
                             "lat": float(lat),
@@ -523,7 +792,11 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
                             "sst": sst,
                             "cape": round(cape_val, 1),
                             "visibility_km": visibility_km,
-                            "thunder": thunder
+                            "thunder": thunder,
+                            "pod_lightning": p_ltng["pod"],
+                            "pod_rainbow": p_rain["pod"],
+                            "antisolar_azimuth": as_az,
+                            "sun_elevation": s_elev
                         })
                         
         ds_2m.close()
