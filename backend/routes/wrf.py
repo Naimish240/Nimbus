@@ -1,4 +1,3 @@
-import os
 import uuid
 import datetime as dt
 from fastapi import APIRouter, HTTPException, Depends
@@ -7,6 +6,7 @@ from typing import Optional, List
 from database.database import get_db
 from database.models import WrfRuns
 from sqlalchemy.orm import Session
+from utils.security import require_wrf_auth
 from wrf.orchestrator import submit_job, cancel_job
 
 router = APIRouter(prefix="/wrf", tags=["wrf"])
@@ -22,20 +22,12 @@ class WRFSubmitRequest(BaseModel):
     e_sn: int = 100
     start_time: dt.datetime
     end_time: dt.datetime
-    password: str
 
-@router.post("/submit")
+@router.post("/submit", dependencies=[Depends(require_wrf_auth)])
 async def submit_wrf_run(request: WRFSubmitRequest, db: Session = Depends(get_db)):
     """
-    Accepts a WRF run configuration and queues it if the password is valid.
+    Queues a WRF run. The password goes in the X-WRF-Password header.
     """
-    valid_password = os.getenv("WRF_RUN_PASSWORD")
-    if not valid_password:
-        raise HTTPException(status_code=500, detail="WRF_RUN_PASSWORD not configured on server")
-        
-    if request.password != valid_password:
-        raise HTTPException(status_code=401, detail="Invalid execution password")
-        
     duration_h = int((request.end_time - request.start_time).total_seconds() / 3600)
     if duration_h <= 0:
         raise HTTPException(status_code=400, detail="end_time must be after start_time")
@@ -81,13 +73,9 @@ async def get_job_status(job_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Job not found")
     return run
 
-@router.post("/jobs/{job_id}/cancel")
-async def cancel_wrf_job(job_id: str, password: str, db: Session = Depends(get_db)):
-    """Cancel a queued or running WRF job."""
-    valid_password = os.getenv("WRF_RUN_PASSWORD")
-    if password != valid_password:
-        raise HTTPException(status_code=401, detail="Invalid execution password")
-        
+@router.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_wrf_auth)])
+async def cancel_wrf_job(job_id: str, db: Session = Depends(get_db)):
+    """Cancel a queued or running WRF job. The password goes in the X-WRF-Password header."""
     success = cancel_job(job_id)
     if success:
         return {"status": "success", "message": f"Job {job_id} cancelled"}

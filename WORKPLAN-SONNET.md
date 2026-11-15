@@ -186,12 +186,32 @@ Done 2026-11-15 (Sonnet). Notes:
 
 Needs: S1. Must be done before S6, since every push will go live.
 
-- [ ] `WRF_RUN_PASSWORD` defaults to a value committed in the compose file and `.env.example`.
+- [x] `WRF_RUN_PASSWORD` defaults to a value committed in the compose file and `.env.example`.
       Remove the default and fail startup if it is unset.
-- [ ] Cancel takes the password as a query parameter, which lands in access logs. Use a header.
-- [ ] CORS is `allow_origin_regex=".*"` with credentials, which makes the `origins` list in
+- [x] Cancel takes the password as a query parameter, which lands in access logs. Use a header.
+- [x] CORS is `allow_origin_regex=".*"` with credentials, which makes the `origins` list in
       [main.py](backend/main.py) dead code. Use the list.
-- [ ] The rate limiter trusts `X-Forwarded-For` from any client and never evicts old IPs.
+- [x] The rate limiter trusts `X-Forwarded-For` from any client and never evicts old IPs.
+
+Done 2026-11-15 (Sonnet). Notes:
+
+- `utils/security.py` holds the password check, CORS list, client-IP logic and limiter. The server
+  refuses to start (in the lifespan, before the scheduler) if `WRF_RUN_PASSWORD` is unset, under
+  12 characters, or the old default. The compose file now fails with a message instead of defaulting.
+  **`supersecret_wrf_run_123` is in git history: if any server ran with the default, change its password.**
+- Both `POST /wrf/submit` and `POST /wrf/jobs/{id}/cancel` take the password in an `X-WRF-Password`
+  header (the body `password` field is gone). The frontend does not call them yet, so S8 should send the
+  header. Comparison is constant-time and five wrong attempts per address in ten minutes return 429.
+- CORS uses `allow_origins` from `ALLOWED_ORIGINS` plus localhost/Capacitor/`null`; no wildcard is
+  accepted, credentials are off, and only GET/POST/OPTIONS and the two needed headers are allowed. The LAN
+  addresses moved out of the code into `.env.example` and the compose default.
+- The rate limiter ignores `X-Forwarded-For` unless the direct peer is in `TRUSTED_PROXIES`, then takes
+  the right-most entry that is not itself trusted. It drops expired addresses and caps tracking at
+  10,000. **For S6: behind Portainer's reverse proxy, set `TRUSTED_PROXIES` to the proxy's address or
+  network, or every client shares one bucket (100 requests a minute for everybody).**
+- `GET /wrf/jobs` and `/wrf/jobs/{id}` are still unauthenticated; S9 can decide whether that matters.
+- Tests: `backend/tests/test_security.py` (16 tests). All 63 backend tests pass.
+
 
 ## S6: deploy to the Portainer server (push image → auto-run)
 

@@ -22,9 +22,11 @@ module_logger = get_module_logger(__name__)
 Base.metadata.create_all(bind=engine)
 
 from utils.scheduler import start_scheduler, stop_scheduler
+from utils.security import allowed_origins, require_wrf_password
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    require_wrf_password()  # refuse to start with no (or a known-leaked) password
     module_logger.info("=" * 80)
     module_logger.info("Nimbus Backend Starting Up")
     module_logger.info("=" * 80)
@@ -44,24 +46,6 @@ app.include_router(forecasts.router)
 app.include_router(wrf.router)
 app.include_router(volume_routes.router)
 
-import os
-
-# Default origins for local development and Capacitor mobile apps
-origins = [
-    'http://localhost:5173',
-    'http://localhost',
-    'capacitor://localhost',
-    'http://192.168.1.4:5173',
-    'http://192.168.1.4:8000',
-    'https://nimbus-server.wayhike.com',
-    'null',  # Android WebView may send Origin: null for local/capacitor assets
-]
-
-# Add any additional origins from environment variables (comma-separated)
-env_origins = os.getenv("ALLOWED_ORIGINS")
-if env_origins:
-    origins.extend([origin.strip() for origin in env_origins.split(",")])
-
 from utils.rate_limiter import IPRateLimitMiddleware
 
 # Middleware
@@ -70,10 +54,10 @@ from utils.rate_limiter import IPRateLimitMiddleware
 app.add_middleware(IPRateLimitMiddleware, requests_per_minute=100)
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r".*",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=allowed_origins(),
+    allow_credentials=False,  # the API uses no cookies; the WRF password is a header
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-WRF-Password"],
 )
 
 @app.get("/")

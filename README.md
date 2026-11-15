@@ -72,6 +72,13 @@ This downloads GRIB2 files into `backend/data/`.
 
 ### 3. Backend (`backend/`)
 
+The backend refuses to start without `WRF_RUN_PASSWORD` (12+ characters; copy `backend/.env.example` to
+`backend/.env` and fill it in). Generate one with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`. WRF routes read it from the
+`X-WRF-Password` header, never from the URL. CORS only allows the origins in `ALLOWED_ORIGINS`
+(plus localhost and Capacitor), and `X-Forwarded-For` is only trusted from the proxies listed in
+`TRUSTED_PROXIES`.
+
 The FastAPI backend slices the GRIB2 datasets and serves data to the frontend.
 
 ```bash
