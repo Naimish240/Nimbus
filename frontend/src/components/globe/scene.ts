@@ -13,6 +13,21 @@ export const DEFAULT_CAMERA = { headingDeg: 20, pitchDeg: -35, range: 400_000 };
 export const MIN_ZOOM_M = 1_000;
 export const MAX_ZOOM_M = 1_500_000;
 
+/** OSM buildings from Cesium ion, drawn when the viewer is close enough to see them. The token is
+ *  used for this layer only; imagery is Sentinel-2 cloudless and terrain comes from ArcGIS. */
+async function addOSMBuildings(viewer: CesiumViewer, Cesium: Cesium) {
+  const token = import.meta.env["VITE_CESIUM_ION_TOKEN"];
+  if (!token) return; // no token: skip quietly instead of a 401 on every load
+  try {
+    Cesium.Ion.defaultAccessToken = token;
+    const tileset = await Cesium.createOsmBuildingsAsync();
+    tileset.style = new Cesium.Cesium3DTileStyle({ color: "color('#f8fafc', 0.95)" });
+    if (!viewer.isDestroyed?.()) viewer.scene.primitives.add(tileset);
+  } catch (e) {
+    console.error("OSM Buildings load error:", e);
+  }
+}
+
 /** Create the viewer with the satellite base layer, lighting, roads overlay, terrain and buildings. */
 export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: boolean) {
   let roads: CesiumEntity = null;
@@ -87,6 +102,7 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
       if (!viewer.isDestroyed?.()) viewer.scene.terrainProvider = t;
     })
     .catch((e: unknown) => console.error("ArcGIS Terrain error:", e));
+  void addOSMBuildings(viewer, C);
 
   return { viewer, setRoadsVisible };
 }

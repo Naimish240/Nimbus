@@ -48,7 +48,7 @@ export function gridOutline(v: Volume): [number, number][] {
   for (let x = 0; x < v.nx; x++) ring.push(columnLonLat(v, x, 0));
   for (let y = 1; y < v.ny; y++) ring.push(columnLonLat(v, v.nx - 1, y));
   for (let x = v.nx - 2; x >= 0; x--) ring.push(columnLonLat(v, x, v.ny - 1));
-  for (let y = v.ny - 2; y >= 0; y--) ring.push(columnLonLat(v, 0, y));
+  for (let y = v.ny - 2; y >= 1; y--) ring.push(columnLonLat(v, 0, y));
   return ring;
 }
 
