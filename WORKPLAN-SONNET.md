@@ -1,0 +1,223 @@
+# Nimbus workplan: Sonnet tasks
+
+Read [WORKPLAN.md](WORKPLAN.md) first for the goal, current state, machine constraints, and the
+order these steps run in relative to [WORKPLAN-OPUS.md](WORKPLAN-OPUS.md).
+
+These are well-scoped engineering tasks with known fixes. Do one step per session.
+If a step turns into debugging WRF output or numerical correctness, stop and hand it to Opus.
+
+## S1: get the existing app running locally
+
+Needs: nothing. Unblocks: everything.
+
+- [ ] Add the user to the docker group (`sudo usermod -aG docker $USER`, then log out and in).
+- [ ] Create the backend venv, install requirements, run `scripts/download_gfs.py` once.
+- [ ] `npm install` in `frontend/`, copy `.env.example` to `.env`, run both servers.
+- [ ] Fix GFS cleanup: [download_gfs.py:17](backend/scripts/download_gfs.py:17) globs `data/*.grib2`
+      but files live in `data/GFS/`, so old cycles are never deleted. On this disk that fills up in days.
+- [ ] Untrack `backend/forecasts.db-shm` and `backend/forecasts.db-wal` (add `*.db-*` to `.gitignore`).
+- [ ] Delete dead code: `frontend/scratch_clouds.py`, `frontend/src/lib/weather-config.ts`,
+      `frontend/src/lib/grid-sample.ts` (leftovers from an earlier design, imported nowhere).
+- [ ] Fix the README: no root `docker-compose.yml` exists, and the 2D wind streamlines it describes
+      are not implemented.
+
+Done when: the app loads in a browser against the local backend and a point profile returns real data.
+
+## S2: serve gridded data properly
+
+Needs: O2 (volume format and post-processors). The bug fixes at the end need only S1.
+
+- [ ] New endpoint, for example `GET /volume/{source}?bbox=…&time=…&vars=…`, serving the O2 format.
+- [ ] Cache processed volumes on disk per (source, cycle, hour, bbox). The grid route currently opens
+      the GRIB file ten times per request with indexing disabled (`indexpath: ''`).
+- [ ] Add `GET /forecasts/{model}/times` returning the cycle and available valid times. The frontend
+      timeline is hardcoded to "now + 25 h" ([index.tsx:132](frontend/src/routes/index.tsx:132)), and
+      the backend silently clamps out-of-range hours to the last file, so the wrong hour can be shown.
+- [ ] Make `source` explicit. Any model name other than `gfs` is treated as IFS right now.
+- [ ] Downloads are not atomic and a cycle is chosen as soon as `f000` exists, so the API can pick a
+      half-published cycle and 404 on later hours. Download to a temp name, and only switch cycles
+      when the set is complete.
+- [ ] IFS: check a real file. The code looks for `prate`, `r2`, `tcc`, and `cape`; IFS open data is
+      expected to expose precipitation as accumulated `tp`, humidity as 2 m dewpoint, and CAPE as
+      `mucape`. If so, IFS currently shows zero rain, 50% humidity, and no clouds. Map the real names.
+- [ ] Fixes in the existing grid route ([forecasts.py:564](backend/routes/forecasts.py:564)):
+  - `t_atm` takes pressure level index 0 (1000 hPa), but the thunder proxy and README treat it as
+    upper-air. Select 500 hPa by value.
+  - `calc_pod_lightning(... round(temp - 273.15, 1) ...)` runs before the `temp is not None` check
+    and raises on a missing value, turning the whole response into a 500.
+  - `round(t_atm, 1) if t_atm else None` drops a legitimate 0.0 °C.
+  - `GET /forecasts/` checks for `gfs_latest.nc`, which nothing ever writes. It always returns `[]`.
+  - Lightning and rainbow scores are computed in a Python loop for every grid point on every request.
+    Vectorize with numpy.
+
+Done when: the volume endpoint returns GFS data for a bbox in well under a second on a warm cache,
+and `/times` drives a correct timeline.
+
+## S3: frontend structure
+
+Needs: S1. Do this before S4; it makes the 3D rewrite much easier.
+
+- [ ] Split [WeatherGlobe.tsx](frontend/src/components/WeatherGlobe.tsx) (1,460 lines) into a viewer
+      shell plus one module per layer (clouds, wind, rain, heatmap, effects), each with
+      `build / update / dispose`. Same for [index.tsx](frontend/src/routes/index.tsx) (1,183 lines):
+      pull out the timeline, layer panel, and location panel. No behaviour change in this step.
+- [ ] Move data fetching to React Query. It is installed and its provider is mounted, but nothing
+      uses it; both fetches are hand-written `useEffect`s. Cache per (model, time, bbox) and prefetch
+      the next hours so timeline playback does not stall on a fresh read every 1.8 s.
+- [ ] Type the API responses. Forecast and profile data are `any` throughout (32 `any`s in the globe
+      component), which is how invented fallbacks like `best.temp ?? best.t2m ?? 18.5` survive.
+- [ ] Show errors and empty states. Failures only reach `console.error` and the UI keeps showing
+      defaults as if they were a forecast. Use the `sonner` toasts already in the project, and state
+      the data's cycle and valid time on screen.
+- [ ] The tooltip position is written to React state every animation frame
+      ([WeatherGlobe.tsx:1238](frontend/src/components/WeatherGlobe.tsx:1238)), re-rendering the whole
+      component at 60 fps. Position it through a ref and a CSS transform.
+
+Done when: `tsc --noEmit` and `eslint` pass, and the app behaves as before with the backend up and
+shows a clear message with it down.
+
+## S4: 3D view driven by data (first version)
+
+Needs: S2, S3. Unblocks: O3.
+
+- [ ] Scene scale. For GFS/IFS direct, a ±0.45° box holds about four cells, so use a regional view
+      (300–1000 km). For WRF, frame the camera to the domain bounds. Lift the
+      `maximumZoomDistance = 10000` cap and add vertical exaggeration (10–20× is typical).
+- [ ] Request data by bbox. The 3D fetch at [index.tsx:235](frontend/src/routes/index.tsx:235) sends
+      no bbox or zoom, which is why it gets the 8° grid.
+- [ ] Replace the random clouds (`buildClouds3D`) with stacked layers: one translucent textured
+      rectangle per height level, alpha from cloud water. O3 upgrades this to a real volume later.
+- [ ] Rain: draw columns below cloud base from the rain field, instead of streaks scattered at
+      random around the pin.
+- [ ] Wind: use all levels at their real heights. Four levels are already sent and three are ignored.
+      Also `bilinearInterp(...) || u` replaces a true 0 m/s with the fallback. The arrows are 256
+      Cesium entities with two `CallbackProperty`s each; move to a single primitive or particle layer.
+- [ ] Heatmaps: render the gridded field to a texture with a proper colormap, replacing the radial
+      blobs with value badges per point. Add a colour legend with units.
+- [ ] Add a vertical cross-section or slice plane.
+- [ ] Remove invented defaults (68% cloud, 12.4 km visibility, 15% lightning) shown before data
+      arrives. Label or remove the lightning and rainbow effects, which are illustrative.
+- [ ] 2D map ([WeatherMap2D.tsx](frontend/src/components/WeatherMap2D.tsx)): props for `forecastData`,
+      `layer`, and `windLevel` are declared and ignored. Implement a scalar overlay, or drop the props.
+
+Done when: every weather element in the 3D view comes from the volume endpoint and changes with the
+timeline, with nothing random on screen.
+
+## S5: security fixes before the first deploy
+
+Needs: S1. Must be done before S6, since every push will go live.
+
+- [ ] `WRF_RUN_PASSWORD` defaults to a value committed in the compose file and `.env.example`.
+      Remove the default and fail startup if it is unset.
+- [ ] Cancel takes the password as a query parameter, which lands in access logs. Use a header.
+- [ ] CORS is `allow_origin_regex=".*"` with credentials, which makes the `origins` list in
+      [main.py](backend/main.py) dead code. Use the list.
+- [ ] The rate limiter trusts `X-Forwarded-For` from any client and never evicts old IPs.
+
+## S6: deploy to the Portainer server (push image → auto-run)
+
+Needs: S5. Target flow: push to `main` → CI builds and pushes images to a registry → the server
+pulls the new image and restarts the stack with no manual step.
+
+Images and registry:
+
+- [ ] Pick a registry the server can pull from (GHCR is the easy default with GitHub Actions). If the
+      images are private, add the registry credentials in Portainer under Registries.
+- [ ] CI workflow that runs `tsc --noEmit` and `eslint`, then builds and pushes `nimbus-backend` and
+      `nimbus-frontend`, tagged with both `latest` and the git SHA (the SHA tag makes rollback possible).
+- [ ] Frontend image: `VITE_API_URL` is baked in at build time, so pass it as a build arg in CI.
+      Also add an nginx config with `try_files $uri /index.html`; the stock config 404s on a refresh
+      of `/settings` or any other client-side route.
+- [ ] WRF does not go into the backend image. The orchestrator launches `ncar/iwrf` as a sibling
+      container, pulling the pinned tag if it is missing.
+
+One stack for Portainer:
+
+- [ ] Add a root `docker-compose.yml` (or `deploy/stack.yml`) that uses `image:` references, not
+      `build:`. Keep the two existing compose files for local development.
+- [ ] Use named volumes or fixed host paths for: forecast data, the SQLite DB, WRF run directories,
+      and the geog dataset. Geog is downloaded once on the server and mounted read-only.
+- [ ] All settings come from stack environment variables set in Portainer (`WRF_RUN_PASSWORD`,
+      `ALLOWED_ORIGINS`, `HOST_DATA_DIR`, i-WRF image tag, core and memory limits). No secrets in the repo.
+- [ ] Keep the healthcheck and `restart: unless-stopped`, and add a healthcheck for the frontend.
+
+Auto-update, pick one:
+
+- [ ] **Option A, Portainer webhook (preferred):** deploy the stack from this git repo, enable its
+      webhook with "re-pull image", and have the last CI step `curl` the webhook URL (stored as a CI
+      secret). Check which webhook types the Portainer edition offers first; some are Business Edition only.
+- [ ] **Option B, Watchtower:** run Watchtower in the stack, scoped by label to the two Nimbus
+      containers, polling the registry. Exclude the i-WRF image so a run is never replaced mid-flight.
+
+Also:
+
+- [ ] The backend's first start on an empty volume triggers a full GFS and IFS download. Make sure
+      the volume persists so it does not repeat on every deploy.
+- [ ] Record the server's cores, RAM, and free disk in WORKPLAN.md.
+
+Done when: a commit to `main` shows up on the server without touching Portainer by hand.
+
+## S7: real orchestrator
+
+Needs: O1 (working `run_wrf.sh` and namelists). Unblocks: S8, O4.
+
+File: [orchestrator.py](backend/wrf/orchestrator.py), routes in [wrf.py](backend/routes/wrf.py).
+
+- [ ] Replace the simulated command with `run_wrf.sh` from O1. Mount run dir, geog (read-only), and
+      GRIB input. Pass `shm_size`, `nano_cpus`/`mem_limit`, and the pinned image tag, all from
+      environment variables so the laptop and server can differ without code changes.
+- [ ] Drop the `wps_geog` named volume as currently declared. Nothing populates it.
+- [ ] Stage inputs before launch: confirm GRIB files cover `start_time`–`end_time` and fail the job
+      with a clear message if they do not.
+- [ ] Sibling-container mounts: the orchestrator passes paths to the Docker daemon, which resolves
+      them on the host, not inside the backend container. `HOST_DATA_DIR` is never set in
+      [docker-compose.yml](backend/docker-compose.yml). Either set it in the stack, or mount the same
+      named volumes by name into the i-WRF container (cleaner under Portainer).
+- [ ] Progress: tail `rsl.error.0000`, parse `Timing for main: time <date>` lines, write `progress`.
+      Add `GET /wrf/jobs/{id}/logs`.
+- [ ] Output: with `frames_per_outfile = 1` WRF writes one file per hour, but `output_path` stores a
+      single filename. Store the run directory and list `wrfout_d0*` files.
+- [ ] After a run completes, run the O2 WRF post-processor so the volume endpoint can serve it.
+- [ ] Cancel bug: killing the container makes `container.wait()` return non-zero, and the worker then
+      overwrites `CANCELLED` with `FAILED`. Re-read status before writing.
+- [ ] Containers leak when `run`/`wait` raises. Remove in a `finally`.
+- [ ] Restart recovery, required because every deploy restarts the backend: the queue is an
+      in-memory list. On startup, re-attach to a still-running i-WRF container by its stored
+      `container_id` or mark the run failed, and re-queue `QUEUED` rows.
+- [ ] Domains: `WrfRuns.domain_id` is a foreign key to `wrf_domains`, but nothing creates domain rows
+      (SQLite just doesn't enforce it). Either add `/wrf/domains` CRUD or store the domain on the run.
+- [ ] Validate requests: cap `e_we × e_sn`, duration, and grid spacing to the limits recorded in O1.
+- [ ] Delete old run directories (keep the last N).
+
+Done when: `POST /wrf/submit` produces a completed run whose fields are served by the volume
+endpoint, and a backend restart mid-run does not lose the job.
+
+## S8: WRF in the UI
+
+Needs: S4, S7.
+
+- [ ] Domain picker on the 2D map: draw or drag a box around the city, choose grid spacing, show the
+      resulting grid size and an estimated run time.
+- [ ] Submit form and a jobs panel (status, progress bar, log tail, cancel).
+- [ ] Add completed WRF runs to the model selector next to GFS/IFS. Selecting one sets the timeline
+      to the run's times and frames the 3D camera on its domain.
+- [ ] Show the domain outline in the 3D view.
+
+## S9: remaining hardening and cleanup
+
+Needs: S7. Do before enabling WRF on the public server.
+
+- [ ] The backend container mounts `/var/run/docker.sock`, which is root on the host for anyone who
+      compromises the API. Put a socket proxy (for example `tecnativa/docker-socket-proxy`, limited to
+      container create/start/stop/logs and image pull) between the backend and the daemon, and keep
+      the WRF routes off the public hostname if possible.
+- [ ] Tests: namelist generation (golden files), the grid endpoints against one small GRIB fixture.
+- [ ] Bundle Cesium and the Leaflet CSS instead of loading them from CDNs at runtime. The APK
+      shows no map without internet access to those CDNs.
+- [ ] PWA manifest: icons point to `../icons/`, outside `public/` and not shipped; they are declared
+      `image/png` but are WebP; `name`, `start_url`, and `display` are missing.
+- [ ] 44 of the generated `components/ui/*` files are imported nowhere. Delete them along with their
+      Radix dependencies (and `recharts`, `react-hook-form`, `zod`, `react-leaflet` if also unused).
+- [ ] `/settings` only redirects to `/?settings=true`. Keep one of the two.
+- [ ] Android: cleartext traffic is allowed globally, user-installed CAs are trusted, and
+      `allowNavigation` is `*`. Restrict to the server's HTTPS host for a build handed to anyone else.
