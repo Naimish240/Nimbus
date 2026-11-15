@@ -14,73 +14,64 @@ Needs: S1 done (Docker access, GFS download working). Unblocks: O2, S7.
 This step cannot be done by reasoning alone. The session must be able to run Docker and read the
 `rsl.*` logs, then iterate on the namelists until the run passes.
 
-Facts about the image (from the i-WRF Dockerfile and Hurricane Matthew use case):
+Status: **done 2026-11-15.** See [backend/wrf/README.md](backend/wrf/README.md) for how to run it.
 
-- Image: `ncar/iwrf:latest` (1.3 GB, last pushed 2024-07). Pin the `20241203` tag instead of `latest`.
+Facts about the image, as checked (some differ from the i-WRF docs):
+
+- Image: `ncar/iwrf:20241203` (pinned).
 - WPS is at `/home/wrfuser/WPS`, WRF at `/home/wrfuser/WRF`. The orchestrator's `/wrf/WPS` is wrong.
 - The environment (Intel MPI, netCDF paths) only loads after `source /etc/bashrc`.
-- Runs as `wrfuser`, uid 5000. The mounted run directory must be writable by that uid.
-- `ulimit -s unlimited` is needed before `wrf.exe`, and `--shm-size` is needed for Intel MPI.
-- Geog data is expected at `/home/wrfuser/terrestrial_data`.
+- This tag runs as **root**, not `wrfuser`. Run it with `--user $(id -u):$(id -g)` so output stays
+  owned by the host user.
+- `ulimit -s unlimited` is needed before `wrf.exe`, and `--shm-size` (4G here) for Intel MPI.
+- Geog data is mounted at `/home/wrfuser/terrestrial_data`; low-res unpacks to `WPS_GEOG_LOW_RES/`.
+- Mount the run directory at `/wrf_run` (not `/run`, a system directory).
+- Thompson MP computes ~370 MB of tables on first use; mount a shared `/wrf_cache` to reuse them.
 
 Steps:
 
-- [ ] `docker pull ncar/iwrf:20241203`
-- [ ] Download and unpack `geog_low_res_mandatory.tar.gz` from
-      `https://www2.mmm.ucar.edu/wrf/src/wps_files/` into `backend/data/geog/`. Check the unpacked
-      directory name and set `geog_data_path` and `geog_data_res = 'lowres'` to match.
-- [ ] Write a WRF-specific GFS downloader. The current filter request cannot seed WRF: it has
-      12 pressure levels and lacks `PRES` (surface), `PRMSL`, `ICEC`, `WEASD`, `SNOD`.
-      Use the NOMADS filter with **all levels, all variables, and a subregion**
-      (`subregion=&leftlon=…&rightlon=…&toplat=…&bottomlat=…`, domain plus about 5° padding),
-      3-hourly, into `data/wrf_input/<cycle>/`. Regional subsets keep this to a few MB per file.
-- [ ] Write `backend/wrf/run_wrf.sh`, modeled on i-WRF's `use_cases/Hurricane_Matthew/WRF/run.sh`:
-      link `Vtable.GFS`, `link_grib.csh`, then `ungrib.exe`, `geogrid.exe`, `metgrid.exe`,
-      `real.exe`, `mpirun -np 4 ./wrf.exe`. Fail fast, and check for
-      `SUCCESS COMPLETE` in the `rsl.out.0000` tail after `real` and `wrf`. Take the core count,
-      paths, and domain from environment variables so S7 and the server can reuse it unchanged.
-- [ ] Run it for a 6 h forecast over the chosen city:
-      `docker run --rm --shm-size 4G -v <run_dir>:/run -v <geog>:/home/wrfuser/terrestrial_data:ro -v <grib>:/input:ro ncar/iwrf:20241203 /bin/bash /run/run_wrf.sh`
-- [ ] Fix the namelists in [namelist_generator.py](backend/wrf/namelist_generator.py) until that run passes:
-  - `num_metgrid_levels = 34` and `num_metgrid_soil_levels = 4` are hardcoded. Read them from the
-    `met_em` file (`ncdump -h`) instead; a mismatch makes `real.exe` abort.
-  - `interval_seconds = 21600` must match the spacing of the GRIB files staged (3 h → 10800).
-  - `physics_suite = 'CONUS'` is set and then every scheme is overridden explicitly. Pick one approach.
-  - `cu_physics` must be 0 below about 4 km grid spacing.
-  - `map_proj = 'mercator'` is fine for the tropics. Use `lambert` for mid-latitudes; choose by `ref_lat`.
-  - Add `do_radar_ref = 1` so output has `REFL_10CM` for the visualization.
-  - `time_step = 6 × dx_km` is the ceiling. Use `5 × dx_km` for margin over steep terrain.
-- [ ] Record wall-clock time and disk use for the 6 h run in WORKPLAN.md. That sets the domain and
-      duration limits S7 enforces.
-- [ ] Keep one `wrfout` file and its `met_em` inputs as fixtures for O2 and for tests.
+- [x] `docker pull ncar/iwrf:20241203`
+- [x] Geog low-res into `backend/data/geog/WPS_GEOG_LOW_RES`, `geog_data_res = 'lowres'`.
+- [x] WRF-specific GFS downloader: [download_gfs_wrf.py](backend/scripts/download_gfs_wrf.py)
+      (all levels, all variables, domain + 5° subregion, 3-hourly, atomic writes, Delhi default).
+- [x] [run_wrf.sh](backend/wrf/run_wrf.sh): env-driven paths and core count, fail-fast with log tails,
+      `STAGE` progress lines, level counts read from `met_em`, table cache, cleanup, `summary.txt`.
+      [prepare_run.py](backend/wrf/prepare_run.py) builds the run directory for it.
+- [x] 6 h forecast over Delhi passes (`SUCCESS COMPLETE WRF`, 7 hourly `wrfout` files).
+- [x] Namelist fixes in [namelist_generator.py](backend/wrf/namelist_generator.py): level counts from
+      `met_em`, `interval_seconds` from the staged spacing, explicit physics presets (no
+      `physics_suite`), `cu_physics = 0` below 4 km, projection by latitude, `do_radar_ref = 1`,
+      `time_step = 5 × dx_km`. Also `diff_opt = 1`, `w_damping = 1` for the Himalaya, `radt = dx_km`.
+- [x] Wall-clock time and disk use recorded in WORKPLAN.md.
+- [x] Fixtures kept (outside git, 88 MB) in `backend/data/fixtures/wrf/o1_delhi_20261115_00z/`.
+      Fields checked with [check_wrfout.py](backend/wrf/check_wrfout.py): T2 −25…32 °C, 10 m wind
+      ≤ 16 m/s, rain ≤ 3 mm in 6 h, REFL_10CM ≤ 32 dBZ. Hydrometeor mixing ratios have ~−1e-20
+      round-off negatives; O2 should clip them to 0.
 
-Done when: a real `wrfout_d01_*` exists for each forecast hour, `rsl.out.0000` ends in
-`SUCCESS COMPLETE WRF`, and the fields look sane (2 m temperature and wind in physical ranges).
+Notes for S7: the orchestrator should call `prepare_run_dir`, mount as in the README, and run
+`run_wrf.sh`. Its config dict needs `interval_h` (default 3). Parse `STAGE` lines for progress;
+`wrf.exe` writes one `wrfout` per hour, which also gives a progress signal.
 
 ## O2: volume format and post-processors
 
-Needs: O1 (a real `wrfout`). Unblocks: S2, S4, O3.
+Status: **done 2026-11-15.** Spec: [backend/volume/FORMAT.md](backend/volume/FORMAT.md).
 
-- [ ] Define one volume format shared by GFS and WRF and write it down in the repo: fields on fixed
-      height levels (for example 20 levels, 0–15 km), coordinates, units, and how missing data and
-      below-ground cells are marked. Compact binary (float16 or quantized uint8, gzip) with a small
-      JSON header. A 100×100×20 field is 200 KB as uint8.
-- [ ] WRF post-processor (`wrf-python` or `xarray` + `xwrf`):
-  - destagger U/V/W and rotate winds from grid-relative to earth-relative;
-  - compute heights from `PH + PHB`, then interpolate every field to the fixed height levels;
-  - cloud water + ice (`QCLOUD + QICE`), rain (`QRAIN` or `REFL_10CM`), wind, temperature, humidity,
-    plus surface fields;
-  - de-accumulate `RAINNC` (and `RAINC` if cumulus is on) into hourly rates;
-  - include `XLAT`/`XLONG`, since the WRF grid is not regular in lat/lon.
-- [ ] GFS post-processor producing the same format. Extend the visualization download to fields
-      that carry vertical cloud structure on pressure levels (`CLWMR`, `ICMR`, `RWMR`, or `TCDC` per
-      level, plus `DZDT`), and use `HGT` for real altitudes when interpolating pressure levels to
-      height. `HGT` is already downloaded and never used; the sounding uses a standard-atmosphere
-      formula and a hardcoded 1013.25 hPa surface ([forecasts.py:484](backend/routes/forecasts.py:484)).
-- [ ] Tests against the O1 fixtures: known-value checks at a few grid points, mass and sign sanity
-      for winds, non-negative rain rates, heights monotonic.
+- [x] Format: gzip(`NVOL` + JSON header + 8-byte-aligned blobs), 31 levels 0–15 km MSL every 500 m,
+      fixed per-field quantization (uint8/uint16, sqrt for hydrometeors), NaN/max-code = missing.
+      Python: [format.py](backend/volume/format.py); TS decoder: [volume.ts](frontend/src/lib/volume.ts)
+      (checked to match Python on a real file).
+- [x] WRF: [volume/wrf.py](backend/volume/wrf.py), numpy only (no wrf-python). Destagger, rotate,
+      heights from PH+PHB, rain de-accumulated, bbox crop. 99×99 domain: ~0.5 MB/hour, ~1 s.
+- [x] GFS: [volume/gfs.py](backend/volume/gfs.py) uses `gh` for heights, drops levels below `sp`,
+      adds a surface level from 2 m/10 m fields. **Deviation:** the 3D fields are a separate
+      *regional* download (`gfsvol_*.grib2`, `NIMBUS_VOLUME_BBOX`, default Delhi ±8°, ~1.25 MB/hour)
+      in [download_gfs.py](backend/scripts/download_gfs.py), because adding them to the global file
+      would be several GB per cycle. S2/S8 must deal with regions outside that box.
+- [x] Tests: `cd backend && env/bin/python -m pytest` (33 pass; small fixtures in `backend/tests/fixtures`,
+      3.8 MB). GFS and WRF agree at the same time within 1.5 K / 3 m/s.
 
-Done when: both processors emit the documented format for the same bbox and time, and the tests pass.
+Not done: the sounding route still uses the standard-atmosphere height formula
+([forecasts.py:484](backend/routes/forecasts.py:484)); switching it to `gh` fits S2.
 
 ## O3: volumetric clouds and rain
 

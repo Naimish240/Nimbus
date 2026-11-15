@@ -75,13 +75,19 @@ with the Opus steps. After row 8 the GFS/IFS app deploys itself; WRF is ready fo
 
 ## Measured limits (fill in during O1 and S6)
 
-- 6 h WRF run on the laptop, wall-clock time: _not measured yet_
-- Disk used per run: _not measured yet_
+- 6 h WRF run on the laptop (O1, 2026-11-15): 100×100×35 at 9 km over Delhi, 4 MPI ranks,
+  GFS 00z seed. **14.5 min wall clock** (WPS + real.exe 11 s, wrf.exe 858 s). The first run on a
+  machine adds about 4 min for Thompson lookup tables, which `run_wrf.sh` then caches.
+  So roughly 2.4 min per forecast hour: a 24 h run is about 1 h, a 48 h run about 2 h.
+- Disk used per run: **304 MB for 6 h** after cleanup (38 MB per hourly `wrfout`, 15 MB per 3-hourly
+  `met_em`). About 1 GB per 24 h, as estimated. Shared, one-time: geog low-res 1.5 GB,
+  Thompson table cache 370 MB, image 1.3 GB (compressed). GFS seed: about 5.5 MB per file.
 - Server cores / RAM / free disk: _not recorded yet_
 
 ## Open questions
 
-- Which city or cities? This decides projection, physics defaults, and whether low-res geog is acceptable.
+- ~~Which city or cities?~~ Delhi is the default (decided 2026-11-15). Lambert projection; low-res geog
+  is fine at 9 km.
 - Server specs (cores, RAM, free disk) and Portainer edition (Community or Business)?
 - Which registry: GHCR, Docker Hub, or one you host yourself?
 - Is the server the one behind `nimbus-server.wayhike.com`, and should WRF submission be reachable

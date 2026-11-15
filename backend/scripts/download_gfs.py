@@ -140,6 +140,60 @@ def fetch_gfs_hour(date_str, cycle, hour):
         print(f"Error downloading: {e}")
         return None
 
+# --- Volume download -----------------------------------------------------------------
+# The 3D view needs vertical cloud structure on every pressure level. Fetching that globally
+# would be ~5x the size of the file above (which is already ~60 MB per hour), so it is fetched
+# over a region only. NIMBUS_VOLUME_BBOX="W,S,E,N" (degrees, -180..180); default Delhi +-8 deg.
+VOLUME_BBOX_DEFAULT = (69.2, 20.6, 85.2, 36.6)
+# Levels on which GFS 0.25 deg carries hydrometeors and layer cloud cover.
+VOLUME_LEVELS_HPA = [50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 650, 700,
+                     750, 800, 850, 900, 925, 950, 975, 1000]
+VOLUME_VARS = ["TMP", "RH", "UGRD", "VGRD", "DZDT", "HGT", "CLWMR", "ICMR", "RWMR", "SNMR",
+               "GRLE", "TCDC", "PRES", "PRATE"]
+
+
+def volume_bbox():
+    raw = os.environ.get("NIMBUS_VOLUME_BBOX")
+    if not raw:
+        return VOLUME_BBOX_DEFAULT
+    w, s, e, n = (float(x) for x in raw.split(","))
+    if not (w < e and s < n):
+        raise ValueError(f"NIMBUS_VOLUME_BBOX must be W,S,E,N with W<E and S<N, got {raw!r}")
+    return w, s, e, n
+
+
+def volume_file_path(date_str, cycle, hour):
+    return os.path.join(DATA_DIR, "GFS", f"gfsvol_{date_str}_t{cycle}z_f{hour:03d}.grib2")
+
+
+def fetch_gfs_volume_hour(date_str, cycle, hour):
+    """All pressure levels 50-1000 hPa with hydrometeors, plus surface fields, over a region.
+    Read by volume/gfs.py."""
+    w, s, e, n = volume_bbox()
+    file_name = f"gfs.t{cycle}z.pgrb2.0p25.f{hour:03d}"
+    levels = "".join(f"&lev_{p}_mb=on" for p in VOLUME_LEVELS_HPA)
+    levels += "&lev_surface=on&lev_2_m_above_ground=on&lev_10_m_above_ground=on&lev_entire_atmosphere=on"
+    variables = "".join(f"&var_{v}=on" for v in VOLUME_VARS)
+    url = (f"{NOMADS_BASE}?file={file_name}{levels}{variables}"
+           f"&subregion=&leftlon={w % 360}&rightlon={e % 360}&toplat={n}&bottomlat={s}"
+           f"&dir=%2Fgfs.{date_str}%2F{cycle}%2Fatmos")
+    out_file = volume_file_path(date_str, cycle, hour)
+    os.makedirs(os.path.dirname(out_file), exist_ok=True)
+    tmp = out_file + ".part"
+    try:
+        urllib.request.urlretrieve(url, tmp)
+        with open(tmp, "rb") as f:
+            if f.read(4) != b"GRIB":
+                raise RuntimeError("response is not GRIB")
+        os.replace(tmp, out_file)
+        return out_file
+    except Exception as e:  # noqa: BLE001 - a failed volume hour must not stop the main download
+        print(f"Volume download failed for f{hour:03d}: {e}")
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return None
+
+
 def process_gfs():
     date_str, cycle = get_gfs_cycle()
     print(f"Processing GFS for {date_str} {cycle}z")
@@ -151,6 +205,8 @@ def process_gfs():
         if f:
             grib_files.append(f)
             time.sleep(2) # Be nice to NOAA
+            if fetch_gfs_volume_hour(date_str, cycle, h):
+                time.sleep(1)
     
     if not grib_files:
         print("Failed to download any GFS files.")
