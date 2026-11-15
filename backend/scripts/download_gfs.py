@@ -17,9 +17,13 @@ def setup():
 def cleanup_old_files():
     print("Running 7-day cleanup policy...")
     now = time.time()
-    for f in glob.glob(os.path.join(DATA_DIR, "GFS", "*.grib2*")):
+    for f in glob.glob(os.path.join(DATA_DIR, "GFS", "*.grib2*")) + glob.glob(os.path.join(DATA_DIR, "GFS", ".complete_*")):
         if os.stat(f).st_mtime < now - 7 * 86400:
             print(f"Deleting {f}")
+            os.remove(f)
+    # Processed volumes (routes/volume.py) are derived from the files above.
+    for f in glob.glob(os.path.join(DATA_DIR, "volume_cache", "*", "*", "*")):
+        if os.path.isfile(f) and os.stat(f).st_mtime < now - 7 * 86400:
             os.remove(f)
 
 def get_gfs_cycle():
@@ -121,9 +125,19 @@ def fetch_gfs_hour(date_str, cycle, hour):
         os.makedirs(gfs_dir)
     out_file = os.path.join(gfs_dir, f"gfs_{date_str}_t{cycle}z_f{hour_str}.grib2")
     
+    if os.path.exists(out_file):
+        print(f"Already have {os.path.basename(out_file)}")
+        return out_file
+
+    # Download under a temporary name so a partial file is never mistaken for a forecast hour.
+    tmp = out_file + ".part"
     print(f"Downloading {url}...")
     try:
-        urllib.request.urlretrieve(url, out_file)
+        urllib.request.urlretrieve(url, tmp)
+        with open(tmp, "rb") as f:
+            if f.read(4) != b"GRIB":
+                raise RuntimeError("response is not GRIB")
+        os.replace(tmp, out_file)
         # Generate .idx file immediately for faster API reads
         try:
             import cfgrib
@@ -131,14 +145,15 @@ def fetch_gfs_hour(date_str, cycle, hour):
             cfgrib.open_datasets(out_file)
         except Exception as idx_e:
             print(f"Index generation failed (non-fatal): {idx_e}")
-            
+
         return out_file
     except urllib.error.HTTPError as e:
         print(f"HTTP Error {e.code}: {e.reason}")
-        return None
     except Exception as e:
         print(f"Error downloading: {e}")
-        return None
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    return None
 
 # --- Volume download -----------------------------------------------------------------
 # The 3D view needs vertical cloud structure on every pressure level. Fetching that globally
@@ -213,6 +228,13 @@ def process_gfs():
         return
         
     print(f"Successfully downloaded {len(grib_files)} GRIB2 files into data/GFS/")
+    # Mark the cycle complete only when every hour is on disk. The API prefers complete cycles.
+    if len(grib_files) == 49:
+        marker = os.path.join(DATA_DIR, "GFS", f".complete_{date_str}{cycle}")
+        open(marker, "w").close()
+        print(f"Cycle {date_str} {cycle}z complete.")
+    else:
+        print(f"Cycle {date_str} {cycle}z incomplete ({len(grib_files)}/49 hours); not marked complete.")
 
 if __name__ == "__main__":
     setup()

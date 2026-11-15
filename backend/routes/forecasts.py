@@ -1,240 +1,70 @@
-import os
 import datetime
+import math
+import threading
+from collections import OrderedDict
+
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from database.database import get_db
-import database.models as models
 
-import xarray as xr
+from utils import forecast_files as ff
+from utils.pod import (  # noqa: F401  (scalar versions are used by the profile route)
+    calc_solar_position, calc_pod_rainbow, calc_pod_lightning,
+    solar_position_grid, pod_rainbow_grid, pod_lightning_grid,
+)
 
 router = APIRouter(prefix="/forecasts", tags=["forecasts"])
 
-DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data'))
+DATA_DIR = ff.DATA_DIR
 
-import glob
-import re
 
-def get_latest_base_dt(model: str):
-    model_dir = os.path.join(DATA_DIR, model.upper())
-    if not os.path.exists(model_dir):
-        return None
-        
-    files = glob.glob(os.path.join(model_dir, "*.grib2"))
-    if not files:
-        return None
-        
-    latest_dt = None
-    for f in files:
-        fname = os.path.basename(f)
-        if model.lower() == 'gfs':
-            m = re.match(r"gfs_(\d{8})_t(\d{2})z_f\d{3}\.grib2", fname)
-            if m:
-                dt = datetime.datetime.strptime(f"{m.group(1)}{m.group(2)}", "%Y%m%d%H").replace(tzinfo=datetime.timezone.utc)
-                if latest_dt is None or dt > latest_dt:
-                    latest_dt = dt
-        else:
-            m = re.match(r"(\d{8})(\d{2})0000-\d+h-oper-fc\.grib2", fname)
-            if m:
-                dt = datetime.datetime.strptime(f"{m.group(1)}{m.group(2)}", "%Y%m%d%H").replace(tzinfo=datetime.timezone.utc)
-                if latest_dt is None or dt > latest_dt:
-                    latest_dt = dt
-    return latest_dt
-
-import math
-
-def calc_solar_position(lat: float, lon: float, dt: datetime.datetime):
-    """
-    Computes solar elevation, solar azimuth, and antisolar azimuth in degrees
-    using the standard NOAA solar position algorithm.
-    """
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
-    else:
-        dt = dt.astimezone(datetime.timezone.utc)
-        
-    timetuple = dt.timetuple()
-    doy = timetuple.tm_yday
-    hour = dt.hour + dt.minute / 60.0 + dt.second / 3600.0
-    
-    # Fractional year in radians
-    gamma = 2.0 * math.pi / 365.0 * (doy - 1 + (hour - 12.0) / 24.0)
-    
-    # Equation of time in minutes
-    eqtime = 229.18 * (0.000075 + 0.001868 * math.cos(gamma) - 0.032077 * math.sin(gamma)
-                       - 0.014615 * math.cos(2 * gamma) - 0.040849 * math.sin(2 * gamma))
-                       
-    # Solar declination angle in radians
-    decl = (0.006918 - 0.399912 * math.cos(gamma) + 0.070257 * math.sin(gamma)
-            - 0.006758 * math.cos(2 * gamma) + 0.000907 * math.sin(2 * gamma)
-            - 0.002697 * math.cos(3 * gamma) + 0.00148 * math.sin(3 * gamma))
-            
-    time_offset = eqtime + 4.0 * lon
-    tst = (hour * 60.0 + time_offset) % 1440.0
-    ha = math.radians((tst / 4.0) - 180.0)
-    
-    lat_rad = math.radians(lat)
-    
-    # Solar zenith angle
-    cos_zenith = math.sin(lat_rad) * math.sin(decl) + math.cos(lat_rad) * math.cos(decl) * math.cos(ha)
-    cos_zenith = max(-1.0, min(1.0, cos_zenith))
-    zenith = math.acos(cos_zenith)
-    elevation = 90.0 - math.degrees(zenith)
-    
-    # Solar azimuth angle
-    sin_zenith = math.sin(zenith)
-    if abs(sin_zenith) > 1e-4:
-        cos_azimuth = (math.sin(decl) - math.sin(lat_rad) * math.cos(zenith)) / (math.cos(lat_rad) * sin_zenith)
-        cos_azimuth = max(-1.0, min(1.0, cos_azimuth))
-        azimuth = math.degrees(math.acos(cos_azimuth))
-        if ha > 0:
-            azimuth = 360.0 - azimuth
-    else:
-        azimuth = 180.0
-        
-    antisolar_azimuth = (azimuth + 180.0) % 360.0
-    return round(elevation, 2), round(azimuth, 2), round(antisolar_azimuth, 2)
-
-def calc_pod_rainbow(precip: float, clouds: float, rh: float, sun_elevation: float, sun_azimuth: float):
-    """
-    Computes Rainbow Probability of Detection (0-100%) and geometry.
-    Primary rainbow forms when sun is above horizon and <= 42 deg,
-    water droplets are present, and cloud cover allows direct sunlight.
-    """
-    sun_valid = 0.0 < sun_elevation <= 42.0
-    as_az = round((sun_azimuth + 180.0) % 360.0, 1)
-    dir_label = f"{round(as_az)}°"
-
-    if not sun_valid:
-        reason = "Sun below horizon (night)" if sun_elevation <= 0.0 else "Sun is above 42° critical angle"
-        return {
-            "pod": 0,
-            "level": "None",
-            "sun_elevation_deg": sun_elevation,
-            "sun_azimuth_deg": sun_azimuth,
-            "antisolar_azimuth_deg": as_az,
-            "direction_label": dir_label,
-            "reason": reason,
-            "conditions": {
-                "sun_angle_valid": False,
-                "has_precipitation": bool(precip > 0.05),
-                "cloud_transparency_valid": bool(15.0 <= clouds <= 85.0)
-            }
-        }
-
-    # Elevation factor (peaks at 15-30 deg)
-    if 10.0 <= sun_elevation <= 32.0:
-        angle_score = 1.0
-    elif sun_elevation < 10.0:
-        angle_score = max(0.15, sun_elevation / 10.0)
-    else:
-        angle_score = max(0.05, (42.0 - sun_elevation) / 10.0)
-
-    # Precip / Droplet factor
-    if precip >= 1.0:
-        precip_score = 1.0
-    elif precip >= 0.1:
-        precip_score = 0.5 + (precip / 2.0)
-    elif rh >= 85.0:
-        precip_score = 0.25
-    else:
-        precip_score = 0.05
-
-    # Cloud cover factor: direct sun must shine through rain
-    if clouds > 92.0:
-        cloud_score = 0.05
-    elif 20.0 <= clouds <= 75.0:
-        cloud_score = 1.0
-    elif clouds < 20.0:
-        cloud_score = max(0.1, clouds / 20.0)
-    else:
-        cloud_score = max(0.1, (92.0 - clouds) / 17.0)
-
-    pod = int(round(angle_score * precip_score * cloud_score * 100))
-    pod = max(0, min(100, pod))
-    level = "High" if pod >= 50 else "Moderate" if pod >= 25 else "Low" if pod >= 10 else "Minimal"
-
-    return {
-        "pod": pod,
-        "level": level,
-        "sun_elevation_deg": sun_elevation,
-        "sun_azimuth_deg": sun_azimuth,
-        "antisolar_azimuth_deg": as_az,
-        "direction_label": dir_label,
-        "conditions": {
-            "sun_angle_valid": True,
-            "has_precipitation": bool(precip > 0.05),
-            "cloud_transparency_valid": bool(15.0 <= clouds <= 88.0)
-        }
-    }
-
-def calc_pod_lightning(cape: float, precip: float, clouds: float, t2m: float = None, t_atm: float = None):
-    """
-    Computes Lightning Probability of Detection (0-100%) based on CAPE convective
-    instability, convective precipitation rate, and cumulonimbus cloud depth.
-    """
-    if cape >= 2000.0:
-        cape_score = 1.0
-    elif cape >= 1000.0:
-        cape_score = 0.75 + (cape - 1000.0) / 4000.0
-    elif cape >= 400.0:
-        cape_score = 0.45 + (cape - 400.0) / 2000.0
-    elif cape >= 100.0:
-        cape_score = 0.20 + (cape - 100.0) / 1500.0
-    else:
-        if t2m is not None and t_atm is not None:
-            lapse = t2m - t_atm
-            cape_score = min(0.6, max(0.05, (lapse - 25.0) / 30.0))
-        else:
-            cape_score = 0.05
-
-    if precip >= 5.0:
-        precip_score = 1.0
-    elif precip >= 1.5:
-        precip_score = 0.6 + (precip - 1.5) / 8.75
-    elif precip >= 0.2:
-        precip_score = 0.25 + (precip - 0.2) / 3.7
-    else:
-        precip_score = 0.05
-
-    if clouds >= 70.0:
-        cloud_score = 1.0
-    elif clouds >= 40.0:
-        cloud_score = (clouds - 40.0) / 30.0
-    else:
-        cloud_score = 0.05
-
-    pod = int(round((0.55 * cape_score + 0.45 * precip_score) * cloud_score * 100))
-    pod = max(0, min(100, pod))
-    level = "Severe" if pod >= 75 else "High" if pod >= 50 else "Moderate" if pod >= 25 else "Low" if pod >= 10 else "Minimal"
-
-    return {
-        "pod": pod,
-        "level": level,
-        "cape_jkg": round(cape, 1),
-        "precip_mmh": round(precip, 2),
-        "clouds_pct": round(clouds, 1),
-        "conditions": {
-            "convective_instability": bool(cape >= 400.0 or cape_score >= 0.4),
-            "active_downdraft": bool(precip >= 1.0),
-            "cumulonimbus_present": bool(clouds >= 60.0)
-        }
-    }
+def _hour_diff_resolve(model: str, target_dt: float):
+    """(base_dt, hour, grib_path, valid_dt) for the file nearest to the requested time (404 if none)."""
+    cycle, hour, path = ff.resolve(model, datetime.datetime.fromtimestamp(target_dt, tz=datetime.timezone.utc))
+    return cycle.init, hour, path, cycle.valid_time(hour)
 
 @router.get("/")
 async def list_forecasts(db: Session = Depends(get_db)):
     """
-    Retrieve all available forecast grids.
+    Retrieve the forecast sources that have data on disk, with the cycle each one is serving.
     """
-    # For this prototype, we'll just check if the .nc files exist
     res = []
-    if os.path.exists(os.path.join(DATA_DIR, "gfs_latest.nc")):
+    for source in ff.SOURCES:
+        cycle = ff.latest_cycle(source)
+        if cycle is None or not cycle.files:
+            continue
         res.append({
-            "model": "gfs",
+            "model": source,
             "region": "global",
-            "init_time": datetime.datetime.utcnow().isoformat()
+            "init_time": ff.iso(cycle.init),
+            "complete": cycle.complete,
+            "hours": cycle.hours,
         })
     return res
+
+
+@router.get("/{model}/times")
+async def get_forecast_times(model: str):
+    """
+    The cycle served for this source and the valid times available in it. `complete` is false
+    while the newest cycle is still downloading (the API then serves what is on disk).
+    `volume_valid_times` lists the times that have 3D data (GFS only; see /volume/{source}).
+    """
+    source = ff.validate_source(model)
+    cycle = ff.latest_cycle(source)
+    if cycle is None or not cycle.files:
+        raise HTTPException(status_code=404, detail="No forecast data available")
+    vol = ff.latest_cycle(source, volume=True) if source == "gfs" else None
+    vol_times = [ff.iso(vol.valid_time(h)) for h in vol.hours] if vol and vol.init == cycle.init else []
+    return {
+        "model": source,
+        "init_time": ff.iso(cycle.init),
+        "complete": cycle.complete,
+        "valid_times": [ff.iso(cycle.valid_time(h)) for h in cycle.hours],
+        "volume_valid_times": vol_times,
+    }
+
 
 @router.get("/{model}/profile")
 async def get_location_profile(model: str, lat: float, lon: float, target_time: str = None, db: Session = Depends(get_db)):
@@ -242,39 +72,10 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
     Retrieve full vertical sounding profile (soil depths up to high atmosphere) for a specific lat/lon.
     """
     try:
-        if target_time:
-            target_dt = datetime.datetime.fromisoformat(target_time.replace("Z", "+00:00")).timestamp()
-        else:
-            target_dt = datetime.datetime.now(datetime.timezone.utc).timestamp()
-            
-        base_dt = get_latest_base_dt(model)
-        if not base_dt:
-            raise HTTPException(status_code=404, detail="No forecast data available")
-            
-        hour_diff = int(round((target_dt - base_dt.timestamp()) / 3600))
-        max_h = 240 if model.lower() == 'ifs' else 48
-        
-        # IFS is available every 3h, GFS is every 1h in our downloads
-        if model.lower() == 'ifs':
-            hour_diff = int(round(hour_diff / 3.0) * 3)
-            if hour_diff > 144: hour_diff = int(round(hour_diff / 6.0) * 6)
-            
-        hour_diff = max(0, min(max_h, hour_diff))
-        
-        date_str = base_dt.strftime("%Y%m%d")
-        cycle = base_dt.strftime("%H")
-        
-        if model.lower() == 'ifs':
-            model_dir = os.path.join(DATA_DIR, "IFS")
-            file_name = f"{date_str}{cycle}0000-{hour_diff}h-oper-fc.grib2"
-            grib_path = os.path.join(model_dir, file_name)
-        else:
-            model_dir = os.path.join(DATA_DIR, "GFS")
-            grib_path = os.path.join(model_dir, f"gfs_{date_str}_t{cycle}z_f{hour_diff:03d}.grib2")
-        
-        if not os.path.exists(grib_path):
-            raise HTTPException(status_code=404, detail=f"Forecast file not found: {grib_path}")
-            
+        ff.validate_source(model)
+        target_dt = ff.parse_time(target_time).timestamp()
+        base_dt, hour_diff, grib_path, valid_dt = _hour_diff_resolve(model, target_dt)
+
         norm_lon = lon % 360
         import cfgrib
         
@@ -375,6 +176,10 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                             val_rh = ds['r2'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
                         if not np.isnan(val_rh):
                             surface['rh'] = round(float(val_rh), 1)
+                    elif 'd2m' in ds:  # IFS has dewpoint, not relative humidity
+                        val_td = ds['d2m'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                        if not np.isnan(val_td) and 't2m' in surface:
+                            surface['rh'] = round(float(_rh_from_dewpoint(surface['t2m'] + 273.15, float(val_td))), 1)
                 except Exception as e:
                     print("Profile surface 2m error:", e)
 
@@ -396,6 +201,11 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                             try:
                                 val = ds['r'].sel(latitude=lat, longitude=norm_lon, isobaricInhPa=p, method='nearest').values
                                 if not np.isnan(val): isobaric_data[p_val]['rh'] = float(val)
+                            except Exception: pass
+                        if 'gh' in ds:
+                            try:
+                                val = ds['gh'].sel(latitude=lat, longitude=norm_lon, isobaricInhPa=p, method='nearest').values
+                                if not np.isnan(val): isobaric_data[p_val]['gh'] = float(val)
                             except Exception: pass
                         if 'u' in ds:
                             try:
@@ -425,27 +235,30 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                 except Exception:
                     pass
 
-            # 5. Precipitation
-            if 'prate' in ds:
+            # 5. Precipitation rate: GFS `prate`, IFS `tprate` (kg m-2 s-1; the instant field wins over the average)
+            pname = 'prate' if 'prate' in ds else 'tprate' if 'tprate' in ds else None
+            if pname and not (ds[pname].attrs.get('GRIB_stepType') == 'avg' and 'precip' in surface):
                 try:
                     try:
-                        val = ds['prate'].interp(latitude=lat, longitude=norm_lon, method='linear').values
+                        val = ds[pname].interp(latitude=lat, longitude=norm_lon, method='linear').values
                     except:
-                        val = ds['prate'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                        val = ds[pname].sel(latitude=lat, longitude=norm_lon, method='nearest').values
                     if not np.isnan(val):
                         surface['precip'] = round(float(val) * 3600, 2)
                 except Exception:
                     pass
 
-            # 6. Clouds
-            if 'tcc' in ds:
+            # 6. Total cloud cover (single level; GFS also has per-level tcc on pressure levels)
+            if 'tcc' in ds and 'isobaricInhPa' not in ds['tcc'].dims and not (
+                    ds['tcc'].attrs.get('GRIB_stepType') == 'avg' and 'clouds' in surface):
                 try:
                     try:
                         val = ds['tcc'].interp(latitude=lat, longitude=norm_lon, method='linear').values
                     except:
                         val = ds['tcc'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
                     if not np.isnan(val):
-                        surface['clouds'] = round(float(val), 1)
+                        scale = 100.0 if '0 - 1' in ds['tcc'].attrs.get('GRIB_units', '') else 1.0  # IFS: fraction
+                        surface['clouds'] = round(float(val) * scale, 1)
                 except Exception:
                     pass
 
@@ -462,9 +275,10 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
                     pass
 
             # 8. CAPE
-            if 'cape' in ds:
+            cname = 'cape' if 'cape' in ds else 'mucape' if 'mucape' in ds else None
+            if cname:
                 try:
-                    val = ds['cape'].sel(latitude=lat, longitude=norm_lon, method='nearest').values
+                    val = ds[cname].sel(latitude=lat, longitude=norm_lon, method='nearest').values
                     if not np.isnan(val):
                         surface['cape'] = round(float(val), 1)
                 except Exception:
@@ -481,8 +295,11 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
             if 't' not in data:
                 continue
 
-            alt_m = 44330.0 * (1.0 - (max(0.1, p_float) / 1013.25) ** 0.1903)
-            alt_km = round(alt_m / 1000.0, 2)
+            if 'gh' in data:
+                alt_km = round(data['gh'] / 1000.0, 2)  # real geopotential height from the file
+            else:
+                alt_m = 44330.0 * (1.0 - (max(0.1, p_float) / 1013.25) ** 0.1903)
+                alt_km = round(alt_m / 1000.0, 2)
 
             if alt_km < 12.0: layer_name = "Troposphere"
             elif alt_km < 14.0: layer_name = "Tropopause"
@@ -537,11 +354,15 @@ async def get_location_profile(model: str, lat: float, lon: float, target_time: 
             "lat": lat,
             "lon": lon,
             "target_time": target_datetime.isoformat(),
+            "init_time": ff.iso(base_dt),
+            "valid_time": ff.iso(valid_dt),
             "nearest_grid": nearest_grid,
             "surface": surface,
             "pod": pod_data,
             "sounding": sounding_points
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -561,47 +382,78 @@ async def get_detection_probabilities(model: str, lat: float, lon: float, target
         "surface": profile.get("surface")
     }
 
+# --- Gridded forecast (2D map and 3D view) -------------------------------------------------
+
+WIND_LEVELS_HPA = [850, 500, 300, 200]
+_GRID_CACHE: "OrderedDict" = OrderedDict()
+_GRID_CACHE_MAX = 32
+_grid_lock = threading.Lock()
+
+
+def _find(dss, names, coord=None, level=None, step="instant", dim=None):
+    """First variable called one of ``names`` whose vertical coordinate is ``coord`` (any one of
+    them if a tuple) and, for heightAboveGround, equal to ``level``. ``dim`` requires that the
+    coordinate is a dimension, i.e. the variable has several levels."""
+    coords = (coord,) if isinstance(coord, str) else coord
+    for name in names:
+        for ds in dss:
+            if name not in ds:
+                continue
+            da = ds[name]
+            if da.attrs.get("GRIB_stepType") not in (None, step):
+                continue
+            if coords is not None:
+                have = [c for c in coords if c in da.coords]
+                if not have:
+                    continue
+                if dim is not None and dim not in da.dims:
+                    continue
+                if level is not None and not np.isclose(float(da[have[0]].values.max()), level):
+                    continue
+            elif dim is None and any(d in da.dims for d in ("isobaricInhPa", "depthBelowLandLayer")):
+                continue
+            return da
+    return None
+
+
+def _slice(da, lat_slice, lon_slice, **sel):
+    """2D numpy array (float, NaN for missing) from a variable, first soil layer if it has several."""
+    if da is None:
+        return None
+    if sel:
+        da = da.sel(**sel)
+    if "depthBelowLandLayer" in da.dims:
+        da = da.isel(depthBelowLandLayer=0)
+    return da.isel(latitude=lat_slice, longitude=lon_slice).values.astype(np.float64)
+
+
+def _surface_precip_mmh(dss, lat_slice, lon_slice):
+    """Precipitation rate in mm/h from GFS `prate` or IFS `tprate` (both kg m-2 s-1)."""
+    for step in ("instant", "avg"):
+        da = _find(dss, ("prate", "tprate"), coord="surface", step=step)
+        if da is not None:
+            return _slice(da, lat_slice, lon_slice) * 3600.0
+    return None
+
+
+def _rh_from_dewpoint(t_k, td_k):
+    """Relative humidity (%) from 2 m temperature and dewpoint in K (Magnus formula)."""
+    t, td = t_k - 273.15, td_k - 273.15
+    es = lambda x: np.exp(17.625 * x / (243.04 + x))  # noqa: E731
+    return np.clip(100.0 * es(td) / es(t), 0.0, 100.0)
+
+
 @router.get("/{model}/{region}")
-async def get_forecast_grid(model: str, region: str, target_time: str = None, min_lat: float = None, max_lat: float = None, min_lon: float = None, max_lon: float = None, zoom: int = None, wind_level: int = None, db: Session = Depends(get_db)):
+def get_forecast_grid(model: str, region: str, target_time: str = None, min_lat: float = None, max_lat: float = None, min_lon: float = None, max_lon: float = None, zoom: int = None, wind_level: int = None, db: Session = Depends(get_db)):
     """
-    Retrieve the grid data from the latest NetCDF file.
+    Gridded surface fields (plus 500 hPa temperature and four wind levels) for the nearest
+    available valid time. `init_time` and `valid_time` say which cycle and hour were served.
     """
     try:
-        if target_time:
-            target_dt = datetime.datetime.fromisoformat(target_time.replace("Z", "+00:00")).timestamp()
-        else:
-            target_dt = datetime.datetime.now(datetime.timezone.utc).timestamp()
-            
-        target_datetime = datetime.datetime.fromtimestamp(target_dt, tz=datetime.timezone.utc)
-        base_dt = get_latest_base_dt(model)
-        if not base_dt:
-            raise HTTPException(status_code=404, detail="No forecast data available")
-            
-        hour_diff = int(round((target_dt - base_dt.timestamp()) / 3600))
-        max_h = 240 if model.lower() == 'ifs' else 48
-        
-        # IFS is available every 3h, GFS is every 1h in our downloads
-        if model.lower() == 'ifs':
-            hour_diff = int(round(hour_diff / 3.0) * 3)
-            if hour_diff > 144: hour_diff = int(round(hour_diff / 6.0) * 6)
-            
-        hour_diff = max(0, min(max_h, hour_diff))
-        
-        date_str = base_dt.strftime("%Y%m%d")
-        cycle = base_dt.strftime("%H")
-        
-        if model.lower() == 'ifs':
-            model_dir = os.path.join(DATA_DIR, "IFS")
-            file_name = f"{date_str}{cycle}0000-{hour_diff}h-oper-fc.grib2"
-            grib_path = os.path.join(model_dir, file_name)
-        else:
-            model_dir = os.path.join(DATA_DIR, "GFS")
-            grib_path = os.path.join(model_dir, f"gfs_{date_str}_t{cycle}z_f{hour_diff:03d}.grib2")
-        
-        if not os.path.exists(grib_path):
-            # Fallback to database or 404
-            raise HTTPException(status_code=404, detail=f"Forecast file not found: {grib_path}")
-            
+        source = ff.validate_source(model)
+        cycle, hour, grib_path = ff.resolve(source, ff.parse_time(target_time))
+        base_dt, valid_dt = cycle.init, cycle.valid_time(hour)
+
         step = 32  # Default for global overview
         if zoom is not None:
             if zoom >= 8: step = 1
@@ -610,214 +462,163 @@ async def get_forecast_grid(model: str, region: str, target_time: str = None, mi
             elif zoom == 5: step = 8
             elif zoom == 4: step = 16
             else: step = 32
-            
-        # Open datasets using cfgrib filters
-        ds_2m = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'heightAboveGround', 'level': 2}})
-        ds_10m = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'heightAboveGround', 'level': 10}})
-        ds_surf = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'surface', 'stepType': 'instant'}})
-        
-        # Try to open atmospheric, soil, cloud cover, CAPE/CIN, and VIS datasets
-        try:
-            ds_atm = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 't'}})
-        except Exception:
-            ds_atm = None
-        try:
-            ds_soil = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'depthBelowLandLayer', 'shortName': 'st'}})
-        except Exception:
-            ds_soil = None
-        try:
-            ds_cloud = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'atmosphere', 'stepType': 'instant'}})
-        except Exception:
-            try:
-                ds_cloud = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'atmosphere'}})
-            except Exception:
-                ds_cloud = None
-        # CAPE / CIN — surface-based convective instability (J/kg)
-        try:
-            ds_cape = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'surface', 'shortName': 'cape'}})
-        except Exception:
-            ds_cape = None
-        # VIS — surface visibility (metres)
-        try:
-            ds_vis = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'surface', 'shortName': 'vis'}})
-        except Exception:
-            ds_vis = None
-        # Multi-level wind datasets for 3D layered streamlines
-        WIND_LEVELS_HPA = [850, 500, 300, 200]
-        ds_u_ml = None
-        ds_v_ml = None
-        try:
-            ds_u_ml = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 'u'}})
-            ds_v_ml = xr.open_dataset(grib_path, engine='cfgrib', backend_kwargs={'indexpath': '', 'filter_by_keys': {'typeOfLevel': 'isobaricInhPa', 'shortName': 'v'}})
-        except Exception:
-            pass
-            
-        lats_full = ds_2m['latitude'].values
-        lons_full = ds_2m['longitude'].values
-        
-        lat_start, lat_end = 0, len(lats_full)
-        if min_lat is not None and max_lat is not None:
-            valid_lat_idx = np.where((lats_full >= min_lat) & (lats_full <= max_lat))[0]
-            if len(valid_lat_idx) > 0:
-                lat_start, lat_end = valid_lat_idx[0], valid_lat_idx[-1] + 1
-                
-        lon_start, lon_end = 0, len(lons_full)
-        if min_lon is not None and max_lon is not None:
-            norm_min = min_lon % 360
-            norm_max = max_lon % 360
-            if (max_lon - min_lon) < 360 and norm_min <= norm_max:
-                valid_lon_idx = np.where((lons_full >= norm_min) & (lons_full <= norm_max))[0]
-                if len(valid_lon_idx) > 0:
-                    lon_start, lon_end = valid_lon_idx[0], valid_lon_idx[-1] + 1
-        
-        lat_slice = slice(lat_start, lat_end, step)
-        lon_slice = slice(lon_start, lon_end, step)
-        
-        lats = lats_full[lat_slice].tolist()
-        lons = lons_full[lon_slice].tolist()
-        
-        def get_slice(ds, var, is_3d=False):
-            if ds is None or var not in ds: return None
-            if is_3d:
-                return ds[var].isel(isobaricInhPa=0, latitude=lat_slice, longitude=lon_slice).values
-            else:
-                if 'depthBelowLandLayer' in ds[var].dims:
-                    return ds[var].isel(depthBelowLandLayer=0, latitude=lat_slice, longitude=lon_slice).values
-                return ds[var].isel(latitude=lat_slice, longitude=lon_slice).values
 
-        t2m_grid = get_slice(ds_2m, 't2m')
-        r2_grid = get_slice(ds_2m, 'r2')
+        key = (grib_path, step, min_lat, max_lat, min_lon, max_lon, wind_level)
+        with _grid_lock:
+            hit = _GRID_CACHE.get(key)
+            if hit is not None:
+                _GRID_CACHE.move_to_end(key)
+                return hit
 
-        # Surface wind — or upper-air wind for the 2D map wind_level selection
-        if wind_level is not None and wind_level > 0 and ds_u_ml is not None and ds_v_ml is not None:
-            try:
-                u_sel = ds_u_ml['u'].sel(isobaricInhPa=wind_level, method='nearest')
-                v_sel = ds_v_ml['v'].sel(isobaricInhPa=wind_level, method='nearest')
-                u10_grid = u_sel.isel(latitude=lat_slice, longitude=lon_slice).values
-                v10_grid = v_sel.isel(latitude=lat_slice, longitude=lon_slice).values
-            except Exception as e:
-                print("Wind level slicing error:", e)
-                u10_grid = get_slice(ds_10m, 'u10')
-                v10_grid = get_slice(ds_10m, 'v10')
-        else:
-            u10_grid = get_slice(ds_10m, 'u10')
-            v10_grid = get_slice(ds_10m, 'v10')
+        import cfgrib
+        # One pass over the file for every variable (the index written at download time makes
+        # this fast), instead of one open per variable.
+        dss = cfgrib.open_datasets(grib_path)
+        try:
+            ds_2m = _find(dss, ("t2m",), coord="heightAboveGround", level=2)
+            if ds_2m is None:
+                raise HTTPException(status_code=500, detail="2 m temperature missing from forecast file")
+            lats_full = ds_2m["latitude"].values
+            lons_full = ds_2m["longitude"].values
 
-        prate_grid = get_slice(ds_surf, 'prate')
-        t_atm_grid = get_slice(ds_atm, 't', is_3d=True)
-        st_soil_grid = get_slice(ds_soil, 'st')
-        tcc_grid = get_slice(ds_cloud, 'tcc')
-        cape_grid = get_slice(ds_cape, 'cape') if ds_cape is not None else None
-        vis_grid = get_slice(ds_vis, 'vis') if ds_vis is not None else None
+            lat_start, lat_end = 0, len(lats_full)
+            if min_lat is not None and max_lat is not None:
+                valid_lat_idx = np.where((lats_full >= min_lat) & (lats_full <= max_lat))[0]
+                if len(valid_lat_idx) > 0:
+                    lat_start, lat_end = valid_lat_idx[0], valid_lat_idx[-1] + 1
 
-        land_grid = get_slice(ds_surf, 'land')
-        if land_grid is None:
-            land_grid = get_slice(ds_surf, 'lsm')
+            lon_start, lon_end = 0, len(lons_full)
+            if min_lon is not None and max_lon is not None:
+                norm_min = min_lon % 360
+                norm_max = max_lon % 360
+                if (max_lon - min_lon) < 360 and norm_min <= norm_max:
+                    valid_lon_idx = np.where((lons_full >= norm_min) & (lons_full <= norm_max))[0]
+                    if len(valid_lon_idx) > 0:
+                        lon_start, lon_end = valid_lon_idx[0], valid_lon_idx[-1] + 1
 
-        # Build multi-level wind grids for 3D layered streamlines
-        wind_level_grids = []  # List of {hpa, u_grid, v_grid} serializable grids
-        if ds_u_ml is not None and ds_v_ml is not None:
-            for hpa in WIND_LEVELS_HPA:
-                try:
-                    u_lv = ds_u_ml['u'].sel(isobaricInhPa=hpa, method='nearest').isel(latitude=lat_slice, longitude=lon_slice).values
-                    v_lv = ds_v_ml['v'].sel(isobaricInhPa=hpa, method='nearest').isel(latitude=lat_slice, longitude=lon_slice).values
+            lat_slice = slice(lat_start, lat_end, step)
+            lon_slice = slice(lon_start, lon_end, step)
+            lats = lats_full[lat_slice]
+            lons = lons_full[lon_slice]
+
+            def surf(names, **kw):
+                return _slice(_find(dss, names, **kw), lat_slice, lon_slice)
+
+            t2m = _slice(ds_2m, lat_slice, lon_slice)
+            r2 = surf(("r2",), coord="heightAboveGround", level=2)
+            if r2 is None:
+                td = surf(("d2m",), coord="heightAboveGround", level=2)
+                r2 = _rh_from_dewpoint(t2m, td) if td is not None else None
+
+            # Surface wind, or upper-air wind for the 2D map's wind_level selection
+            u_ml = _find(dss, ("u",), coord="isobaricInhPa", dim="isobaricInhPa")
+            v_ml = _find(dss, ("v",), coord="isobaricInhPa", dim="isobaricInhPa")
+            u10 = v10 = None
+            if wind_level is not None and wind_level > 0 and u_ml is not None and v_ml is not None:
+                u10 = _slice(u_ml, lat_slice, lon_slice, isobaricInhPa=wind_level, method="nearest")
+                v10 = _slice(v_ml, lat_slice, lon_slice, isobaricInhPa=wind_level, method="nearest")
+            if u10 is None:
+                u10 = surf(("u10",), coord="heightAboveGround", level=10)
+                v10 = surf(("v10",), coord="heightAboveGround", level=10)
+
+            precip = _surface_precip_mmh(dss, lat_slice, lon_slice)
+            t500 = None
+            t_iso = _find(dss, ("t",), coord="isobaricInhPa", dim="isobaricInhPa")
+            if t_iso is not None and 500 in t_iso["isobaricInhPa"].values:
+                t500 = _slice(t_iso, lat_slice, lon_slice, isobaricInhPa=500)  # K, upper air
+            t_soil = surf(("st", "stl1"), coord="depthBelowLandLayer")
+            tcc_da = _find(dss, ("tcc",))  # single-level; IFS names no vertical coordinate for it
+            tcc = _slice(tcc_da, lat_slice, lon_slice)
+            if tcc is not None and "0 - 1" in tcc_da.attrs.get("GRIB_units", ""):
+                tcc = tcc * 100.0  # IFS gives a fraction, GFS a percentage
+            cape = surf(("cape", "mucape"))  # GFS surface-based, IFS most-unstable
+            vis = surf(("vis",), coord="surface")
+            land = surf(("lsm", "land"), coord="surface")
+
+            wind_level_grids = []
+            if u_ml is not None and v_ml is not None:
+                for hpa in WIND_LEVELS_HPA:
+                    u_lv = _slice(u_ml, lat_slice, lon_slice, isobaricInhPa=hpa, method="nearest")
+                    v_lv = _slice(v_ml, lat_slice, lon_slice, isobaricInhPa=hpa, method="nearest")
                     wind_level_grids.append({
-                        'hpa': hpa,
-                        'u': [[float(u_lv[ii][jj]) if not np.isnan(u_lv[ii][jj]) else 0.0 for jj in range(u_lv.shape[1])] for ii in range(u_lv.shape[0])],
-                        'v': [[float(v_lv[ii][jj]) if not np.isnan(v_lv[ii][jj]) else 0.0 for jj in range(v_lv.shape[1])] for ii in range(v_lv.shape[0])],
+                        "hpa": hpa,
+                        "u": np.nan_to_num(u_lv).tolist(),
+                        "v": np.nan_to_num(v_lv).tolist(),
                     })
-                except Exception as wle:
-                    print(f"Multi-level wind {hpa} hPa error:", wle)
-            
+        finally:
+            for ds in dss:
+                ds.close()
+
+        shape = t2m.shape
+        nan = np.full(shape, np.nan)
+        orn = lambda a, d=np.nan: np.full(shape, d) if a is None else a  # noqa: E731  (None -> array of d)
+        u10, v10 = np.nan_to_num(orn(u10, 0.0)), np.nan_to_num(orn(v10, 0.0))
+        rh = np.where(np.isnan(orn(r2)), 50.0, orn(r2))
+        precip = np.nan_to_num(orn(precip, 0.0))
+        clouds = np.nan_to_num(orn(tcc, 0.0))
+        t_atm = orn(t500) - 273.15 if t500 is not None else nan
+        t_soil = orn(t_soil) - 273.15 if t_soil is not None else nan
+        cape = np.nan_to_num(orn(cape, 0.0))
+        land = orn(land)
+        is_land = np.where(np.isnan(land), ~np.isnan(t_soil), land > 0.5)
+        is_ocean = ~is_land
+        temp_c = t2m - 273.15
+
+        if vis is not None:
+            vis_km = np.where(np.isnan(vis), np.nan, vis / 1000.0)
+        else:
+            vis_km = nan
+        derived_vis = 20.0 * (1.0 - clouds / 100.0) ** 2 * np.maximum(0.4, 1.0 - rh / 120.0)
+        visibility_km = np.where(np.isnan(vis_km), derived_vis, vis_km)
+
+        thunder = np.where(cape > 0, cape >= 500.0, (precip > 3.0) & ~np.isnan(t_atm) & (t_atm < -10.0))
+
+        lat2d, lon2d = np.meshgrid(lats, lons, indexing="ij")
+        s_elev, as_az = solar_position_grid(lat2d, lon2d, valid_dt)
+        p_r, c_r, rh_r = np.round(precip, 2), np.round(clouds, 1), np.round(rh, 1)
+        pod_rain = pod_rainbow_grid(p_r, c_r, rh_r, s_elev, as_az)
+        pod_ltng = pod_lightning_grid(cape, p_r, c_r, np.round(temp_c, 1), t_atm)
+
         data_points = []
-        if lats and lons:
-            for i, lat in enumerate(lats):
-                for j, lon in enumerate(lons):
-                    temp = float(t2m_grid[i][j]) if t2m_grid is not None and not np.isnan(t2m_grid[i][j]) else None
-                    u = float(u10_grid[i][j]) if u10_grid is not None and not np.isnan(u10_grid[i][j]) else 0.0
-                    v = float(v10_grid[i][j]) if v10_grid is not None and not np.isnan(v10_grid[i][j]) else 0.0
-                    rh = float(r2_grid[i][j]) if r2_grid is not None and not np.isnan(r2_grid[i][j]) else 50.0
-                    precip = float(prate_grid[i][j]) * 3600 if prate_grid is not None and not np.isnan(prate_grid[i][j]) else 0.0
-                    clouds = float(tcc_grid[i][j]) if tcc_grid is not None and not np.isnan(tcc_grid[i][j]) else 0.0
+        for i, j in np.argwhere(~np.isnan(temp_c)):
+            data_points.append({
+                "lat": float(lats[i]),
+                "lon": float(lons[j]),
+                "t2m": round(float(temp_c[i, j]), 1),
+                "u10": float(u10[i, j]),
+                "v10": float(v10[i, j]),
+                "rh": round(float(rh[i, j]), 1),
+                "precip": round(float(precip[i, j]), 2),
+                "clouds": round(float(clouds[i, j]), 1),
+                "t_atm": None if np.isnan(t_atm[i, j]) else round(float(t_atm[i, j]), 1),
+                "t_soil": None if np.isnan(t_soil[i, j]) else round(float(t_soil[i, j]), 1),
+                "is_ocean": bool(is_ocean[i, j]),
+                "sst": round(float(temp_c[i, j]), 1) if is_ocean[i, j] else None,
+                "cape": round(float(cape[i, j]), 1),
+                "visibility_km": round(float(visibility_km[i, j]), 1),
+                "thunder": bool(thunder[i, j]),
+                "pod_lightning": int(pod_ltng[i, j]),
+                "pod_rainbow": int(pod_rain[i, j]),
+                "antisolar_azimuth": float(as_az[i, j]),
+                "sun_elevation": float(s_elev[i, j]),
+            })
 
-                    t_atm = float(t_atm_grid[i][j]) - 273.15 if t_atm_grid is not None and not np.isnan(t_atm_grid[i][j]) else None
-                    t_soil = float(st_soil_grid[i][j]) - 273.15 if st_soil_grid is not None and not np.isnan(st_soil_grid[i][j]) else None
-                    
-                    # Determine land/sea mask (1 = land, 0 = ocean)
-                    is_land = True
-                    if land_grid is not None and not np.isnan(land_grid[i][j]):
-                        is_land = bool(land_grid[i][j] > 0.5)
-                    else:
-                        is_land = bool(t_soil is not None)
-                        
-                    is_ocean = not is_land
-                    sst = round(temp - 273.15, 1) if (temp is not None and is_ocean) else None
-
-                    # CAPE (J/kg) — real value if available, else 0
-                    cape_val = float(cape_grid[i][j]) if cape_grid is not None and not np.isnan(cape_grid[i][j]) else 0.0
-
-                    # Visibility (km) — real GFS VIS (metres → km) if available, else derive from TCC + RH
-                    if vis_grid is not None and not np.isnan(vis_grid[i][j]):
-                        visibility_km = round(float(vis_grid[i][j]) / 1000.0, 1)
-                    else:
-                        cloud_factor = (1.0 - clouds / 100.0) ** 2
-                        rh_factor = max(0.4, 1.0 - rh / 120.0)
-                        visibility_km = round(20.0 * cloud_factor * rh_factor, 1)
-
-                    # Thunderstorm indicator — real CAPE ≥ 500 J/kg signals deep convection
-                    # Falls back to precip + cold upper-air proxy if CAPE not in file
-                    if cape_val > 0:
-                        thunder = bool(cape_val >= 500.0)
-                    else:
-                        thunder = bool(precip > 3.0 and t_atm is not None and t_atm < -10.0)
-
-                    # Lightning & Rainbow PoD for this grid point
-                    s_elev, s_az, as_az = calc_solar_position(float(lat), float(lon), target_datetime)
-                    p_rain = calc_pod_rainbow(round(precip, 2), round(clouds, 1), round(rh, 1), s_elev, s_az)
-                    p_ltng = calc_pod_lightning(cape_val, round(precip, 2), round(clouds, 1), round(temp - 273.15, 1), t_atm)
-
-                    if temp is not None:
-                        data_points.append({
-                            "lat": float(lat),
-                            "lon": float(lon),
-                            "t2m": round(temp - 273.15, 1),
-                            "u10": u,
-                            "v10": v,
-                            "rh": round(rh, 1),
-                            "precip": round(precip, 2),
-                            "clouds": round(clouds, 1),
-                            "t_atm": round(t_atm, 1) if t_atm else None,
-                            "t_soil": round(t_soil, 1) if t_soil else None,
-                            "is_ocean": is_ocean,
-                            "sst": sst,
-                            "cape": round(cape_val, 1),
-                            "visibility_km": visibility_km,
-                            "thunder": thunder,
-                            "pod_lightning": p_ltng["pod"],
-                            "pod_rainbow": p_rain["pod"],
-                            "antisolar_azimuth": as_az,
-                            "sun_elevation": s_elev
-                        })
-                        
-        ds_2m.close()
-        ds_10m.close()
-        ds_surf.close()
-        if ds_atm: ds_atm.close()
-        if ds_soil: ds_soil.close()
-        if ds_cloud: ds_cloud.close()
-        if ds_cape: ds_cape.close()
-        if ds_vis: ds_vis.close()
-        if ds_u_ml: ds_u_ml.close()
-        if ds_v_ml: ds_v_ml.close()
-
-        return {
-            "model": model,
+        result = {
+            "model": source,
             "region": "global",
             "init_time": base_dt.isoformat(),
-            "lats": lats,
-            "lons": lons,
+            "valid_time": valid_dt.isoformat(),
+            "lats": lats.tolist(),
+            "lons": lons.tolist(),
             "wind_levels": wind_level_grids,
-            "data": data_points
+            "data": data_points,
         }
+        with _grid_lock:
+            _GRID_CACHE[key] = result
+            while len(_GRID_CACHE) > _GRID_CACHE_MAX:
+                _GRID_CACHE.popitem(last=False)
+        return result
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

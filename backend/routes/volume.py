@@ -1,0 +1,86 @@
+"""Serve processed 3D volumes (format: volume/FORMAT.md) for a bounding box and time.
+
+A volume is computed from the regional GFS pressure-level files (``gfsvol_*.grib2``) on first
+request and cached on disk, so later requests for the same (cycle, hour, box) are a file read.
+"""
+import datetime as dt
+import math
+import os
+import threading
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import FileResponse
+
+from scripts.download_gfs import volume_bbox
+from utils import forecast_files as ff
+from volume import format as vf
+from volume import gfs as vgfs
+
+router = APIRouter(prefix="/volume", tags=["volume"])
+
+CACHE_DIR = os.path.join(ff.DATA_DIR, "volume_cache")
+GRID_DEG = 0.25
+MAX_SPAN_DEG = 20.0
+
+_locks: dict = {}
+_locks_guard = threading.Lock()
+
+
+def _lock_for(key: str) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(key, threading.Lock())
+
+
+def _parse_bbox(raw: Optional[str]) -> tuple:
+    """W,S,E,N in degrees, snapped outward to the 0.25 deg grid and clamped to the volume region."""
+    region = volume_bbox()
+    if raw is None:
+        return region
+    try:
+        w, s, e, n = (float(x) for x in raw.split(","))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="bbox must be four numbers: west,south,east,north")
+    if not (w < e and s < n):
+        raise HTTPException(status_code=400, detail="bbox needs west < east and south < north")
+    if e - w > MAX_SPAN_DEG or n - s > MAX_SPAN_DEG:
+        raise HTTPException(status_code=400, detail=f"bbox is limited to {MAX_SPAN_DEG:g} degrees on each side")
+    snap = lambda v, f: f(v / GRID_DEG) * GRID_DEG  # noqa: E731
+    w, s = max(snap(w, math.floor), region[0]), max(snap(s, math.floor), region[1])
+    e, n = min(snap(e, math.ceil), region[2]), min(snap(n, math.ceil), region[3])
+    if not (w < e and s < n):
+        raise HTTPException(
+            status_code=404,
+            detail="bbox is outside the area with 3D data "
+                   f"({region[0]:g},{region[1]:g},{region[2]:g},{region[3]:g}); see NIMBUS_VOLUME_BBOX",
+        )
+    return w, s, e, n
+
+
+@router.get("/{source}")
+def get_volume(source: str, time: Optional[str] = Query(None, description="ISO 8601 valid time; default now"),
+               bbox: Optional[str] = Query(None, description="west,south,east,north")):
+    source = ff.validate_source(source)
+    if source != "gfs":
+        raise HTTPException(status_code=404, detail=f"No 3D volume data for {source.upper()}")
+    box = _parse_bbox(bbox)
+    cycle, hour, grib = ff.resolve("gfs", ff.parse_time(time), volume=True)
+
+    tag = "_".join(f"{v:g}" for v in box)
+    path = os.path.join(CACHE_DIR, "gfs", f"{cycle.init:%Y%m%d%H}", f"f{hour:03d}_{tag}.nvol.gz")
+    if not os.path.exists(path):
+        with _lock_for(path):
+            if not os.path.exists(path):
+                try:
+                    vol = vgfs.process_grib(grib, list(box))
+                except ValueError as e:
+                    raise HTTPException(status_code=404, detail=str(e))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = f"{path}.{os.getpid()}.part"
+                vf.write(vol, tmp)
+                os.replace(tmp, path)
+    return FileResponse(
+        path,
+        media_type="application/octet-stream",
+        headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=3600"},
+    )

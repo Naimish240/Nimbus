@@ -27,31 +27,54 @@ Done when: the app loads in a browser against the local backend and a point prof
 
 Needs: O2 (volume format and post-processors). The bug fixes at the end need only S1.
 
-- [ ] New endpoint, for example `GET /volume/{source}?bbox=…&time=…&vars=…`, serving the O2 format.
-- [ ] Cache processed volumes on disk per (source, cycle, hour, bbox). The grid route currently opens
+- [x] New endpoint, for example `GET /volume/{source}?bbox=…&time=…&vars=…`, serving the O2 format.
+- [x] Cache processed volumes on disk per (source, cycle, hour, bbox). The grid route currently opens
       the GRIB file ten times per request with indexing disabled (`indexpath: ''`).
-- [ ] Add `GET /forecasts/{model}/times` returning the cycle and available valid times. The frontend
+- [x] Add `GET /forecasts/{model}/times` returning the cycle and available valid times. The frontend
       timeline is hardcoded to "now + 25 h" ([index.tsx:132](frontend/src/routes/index.tsx:132)), and
       the backend silently clamps out-of-range hours to the last file, so the wrong hour can be shown.
-- [ ] Make `source` explicit. Any model name other than `gfs` is treated as IFS right now.
-- [ ] Downloads are not atomic and a cycle is chosen as soon as `f000` exists, so the API can pick a
+- [x] Make `source` explicit. Any model name other than `gfs` is treated as IFS right now.
+- [x] Downloads are not atomic and a cycle is chosen as soon as `f000` exists, so the API can pick a
       half-published cycle and 404 on later hours. Download to a temp name, and only switch cycles
       when the set is complete.
-- [ ] IFS: check a real file. The code looks for `prate`, `r2`, `tcc`, and `cape`; IFS open data is
+- [x] IFS: check a real file. The code looks for `prate`, `r2`, `tcc`, and `cape`; IFS open data is
       expected to expose precipitation as accumulated `tp`, humidity as 2 m dewpoint, and CAPE as
       `mucape`. If so, IFS currently shows zero rain, 50% humidity, and no clouds. Map the real names.
-- [ ] Fixes in the existing grid route ([forecasts.py:564](backend/routes/forecasts.py:564)):
-  - `t_atm` takes pressure level index 0 (1000 hPa), but the thunder proxy and README treat it as
+- [x] Fixes in the existing grid route ([forecasts.py:564](backend/routes/forecasts.py:564)):
+  - [x] `t_atm` takes pressure level index 0 (1000 hPa), but the thunder proxy and README treat it as
     upper-air. Select 500 hPa by value.
-  - `calc_pod_lightning(... round(temp - 273.15, 1) ...)` runs before the `temp is not None` check
+  - [x] `calc_pod_lightning(... round(temp - 273.15, 1) ...)` runs before the `temp is not None` check
     and raises on a missing value, turning the whole response into a 500.
-  - `round(t_atm, 1) if t_atm else None` drops a legitimate 0.0 °C.
-  - `GET /forecasts/` checks for `gfs_latest.nc`, which nothing ever writes. It always returns `[]`.
-  - Lightning and rainbow scores are computed in a Python loop for every grid point on every request.
+  - [x] `round(t_atm, 1) if t_atm else None` drops a legitimate 0.0 °C.
+  - [x] `GET /forecasts/` checks for `gfs_latest.nc`, which nothing ever writes. It always returns `[]`.
+  - [x] Lightning and rainbow scores are computed in a Python loop for every grid point on every request.
     Vectorize with numpy.
 
 Done when: the volume endpoint returns GFS data for a bbox in well under a second on a warm cache,
 and `/times` drives a correct timeline.
+
+Done 2026-11-15 (Sonnet). Notes:
+
+- `GET /volume/gfs?time=&bbox=` serves GFS only, and only inside `NIMBUS_VOLUME_BBOX` (default Delhi
+  ±8°). It has no `vars` parameter (the format is one file per time and box). `source=wrf` is added
+  in S7, when run directories are registered. A cold request takes about 4 s, a warm one about 4 ms.
+  The box is snapped outward to the 0.25° grid before caching.
+- `/times` lists `valid_times` and `volume_valid_times`. Out-of-range times now return 404 with the
+  available range, instead of silently clamping to the last file. The grid and profile responses
+  carry `init_time` and `valid_time`.
+- A cycle is "complete" when a `.complete_<YYYYMMDDHH>` marker exists. The API prefers the newest
+  complete cycle, and falls back to the newest partial one only if none is complete. GFS and IFS now
+  download to `*.part` and rename. The scheduler still runs once a day, so a cycle that was still
+  being published at 05:30 UTC stays incomplete until the next day's run and the older cycle keeps
+  serving. Running GFS every 6 h would fix that but needs about 4× the disk (about 12 GB/day).
+- IFS open data names: `2t`, `2d` (so RH is derived), `tprate` (rain rate), `mucape`, and `tcc` as a
+  0–1 fraction. All are mapped now; the profile route had the same problems and is fixed too. It also
+  uses real geopotential height `gh` for the sounding altitudes.
+- The profile and grid routes turned every 404 into a 500 (`except Exception` caught the
+  `HTTPException`). Fixed.
+- PoD scores moved to `utils/pod.py` with vectorized versions, tested against the scalar ones.
+- The IFS fix was checked on a 21-field subset of the 3 h step (byte-range download), not a full file.
+
 
 ## S3: frontend structure
 

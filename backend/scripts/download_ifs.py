@@ -30,7 +30,7 @@ def cleanup_old_files():
     """Delete IFS GRIB files older than 7 days."""
     print("Running 7-day cleanup policy for IFS...")
     now = time.time()
-    for f in glob.glob(os.path.join(IFS_DIR, "*.grib2*")):
+    for f in glob.glob(os.path.join(IFS_DIR, "*.grib2*")) + glob.glob(os.path.join(IFS_DIR, ".complete_*")):
         if os.stat(f).st_mtime < now - 7 * 86400:
             print(f"Deleting {f}")
             os.remove(f)
@@ -103,8 +103,13 @@ def fetch_ifs_step(date_str, cycle, step):
         return out_file
 
     print(f"  Downloading {file_name} ...")
+    tmp = out_file + ".part"  # renamed only when whole, so a partial file is never read
     try:
-        urllib.request.urlretrieve(url, out_file)
+        urllib.request.urlretrieve(url, tmp)
+        with open(tmp, "rb") as f:
+            if f.read(4) != b"GRIB":
+                raise RuntimeError("response is not GRIB")
+        os.replace(tmp, out_file)
         
         # Generate .idx file immediately for faster API reads
         try:
@@ -119,10 +124,11 @@ def fetch_ifs_step(date_str, cycle, step):
         return out_file
     except urllib.error.HTTPError as e:
         print(f"    HTTP Error {e.code}: {e.reason}")
-        return None
     except Exception as e:
         print(f"    Error: {e}")
-        return None
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    return None
 
 
 def download_ifs(max_hours=48):
@@ -142,6 +148,8 @@ def download_ifs(max_hours=48):
 
     print()
     print(f"Done — {len(downloaded)}/{len(steps)} files saved to {IFS_DIR}")
+    if len(downloaded) == len(steps):
+        open(os.path.join(IFS_DIR, f".complete_{date_str}{cycle}"), "w").close()
 
 
 if __name__ == "__main__":

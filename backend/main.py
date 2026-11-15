@@ -12,6 +12,7 @@ from utils.logger import setup_logging, get_module_logger
 from database.database import Base, engine
 import routes.forecasts as forecasts
 import routes.wrf as wrf
+import routes.volume as volume_routes
 
 # Initialize logging before anything else
 setup_logging()
@@ -41,6 +42,7 @@ app = FastAPI(lifespan=lifespan)
 # Routes
 app.include_router(forecasts.router)
 app.include_router(wrf.router)
+app.include_router(volume_routes.router)
 
 import os
 
