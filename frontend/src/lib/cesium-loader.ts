@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Cesium is loaded from a CDN at runtime and has no bundled types */
 const CESIUM_VERSION = "1.121";
 const BASE = `https://cesium.com/downloads/cesiumjs/releases/${CESIUM_VERSION}/Build/Cesium/`;
 

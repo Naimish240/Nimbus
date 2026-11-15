@@ -113,15 +113,17 @@ export default function SoundingChart({ sounding, pod }: Props) {
           {pod.lightning && (
             <div className="flex items-center gap-1.5">
               <span className="text-yellow-400">⚡</span>
-              <span className="text-muted-foreground font-semibold hidden sm:inline">Lightning PoD:</span>
+              <span className="text-muted-foreground font-semibold hidden sm:inline">
+                Lightning PoD:
+              </span>
               <span className="text-muted-foreground font-semibold sm:hidden">Ltng:</span>
               <span
                 className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
                   pod.lightning.pod >= 50
                     ? "bg-red-500/30 text-red-300 border border-red-500/40"
                     : pod.lightning.pod >= 25
-                    ? "bg-yellow-500/30 text-yellow-300 border border-yellow-500/40"
-                    : "bg-white/10 text-white/70"
+                      ? "bg-yellow-500/30 text-yellow-300 border border-yellow-500/40"
+                      : "bg-white/10 text-white/70"
                 }`}
               >
                 {pod.lightning.pod}% · {pod.lightning.level}
@@ -132,15 +134,17 @@ export default function SoundingChart({ sounding, pod }: Props) {
           {pod.rainbow && (
             <div className="flex items-center gap-1.5">
               <span className="text-pink-400">🌈</span>
-              <span className="text-muted-foreground font-semibold hidden sm:inline">Rainbow PoD:</span>
+              <span className="text-muted-foreground font-semibold hidden sm:inline">
+                Rainbow PoD:
+              </span>
               <span className="text-muted-foreground font-semibold sm:hidden">Rainb:</span>
               <span
                 className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
                   pod.rainbow.pod >= 50
                     ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/40"
                     : pod.rainbow.pod >= 25
-                    ? "bg-cyan-500/30 text-cyan-300 border border-cyan-500/40"
-                    : "bg-white/10 text-white/70"
+                      ? "bg-cyan-500/30 text-cyan-300 border border-cyan-500/40"
+                      : "bg-white/10 text-white/70"
                 }`}
               >
                 {pod.rainbow.pod}% · {pod.rainbow.level}
@@ -178,297 +182,303 @@ export default function SoundingChart({ sounding, pod }: Props) {
         >
           {/* Full transparent touch hitbox to capture pointer events anywhere on canvas */}
           <rect x="0" y="0" width={width} height={height} fill="transparent" />
-        <defs>
-          <linearGradient id="skyGradient" x1="0" y1="1" x2="0" y2="0">
-            <stop offset="0%" stopColor="#1f140a" />
-            <stop offset="18%" stopColor="#311e10" />
-            <stop offset="20%" stopColor="#0c2d48" opacity="0.9" />
-            <stop offset="45%" stopColor="#06192d" />
-            <stop offset="70%" stopColor="#020a14" />
-            <stop offset="100%" stopColor="#000205" />
-          </linearGradient>
+          <defs>
+            <linearGradient id="skyGradient" x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stopColor="#1f140a" />
+              <stop offset="18%" stopColor="#311e10" />
+              <stop offset="20%" stopColor="#0c2d48" opacity="0.9" />
+              <stop offset="45%" stopColor="#06192d" />
+              <stop offset="70%" stopColor="#020a14" />
+              <stop offset="100%" stopColor="#000205" />
+            </linearGradient>
 
-          <filter id="yellowGlow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="2.5" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
+            <filter id="yellowGlow" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="2.5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
 
-        {/* Background Rect */}
-        <rect
-          x={margin.left}
-          y={margin.top}
-          width={innerWidth}
-          height={innerHeight}
-          fill="url(#skyGradient)"
-          rx="8"
-        />
-
-        {/* Surface Ground Baseline */}
-        <line
-          x1={margin.left}
-          y1={scaleY(0)}
-          x2={width - margin.right}
-          y2={scaleY(0)}
-          stroke="#e2e8f0"
-          strokeWidth="1.5"
-          opacity="0.8"
-        />
-        <text x={margin.left + 6} y={scaleY(0) - 4} fill="#e2e8f0" fontSize="8" fontWeight="bold">
-          Ground Level (0m)
-        </text>
-
-        {/* 0°C Freezing Isotherm (Vertical Dashed Cyan Line) */}
-        <line
-          x1={scaleX(0)}
-          y1={margin.top}
-          x2={scaleX(0)}
-          y2={height - margin.bottom}
-          stroke="#38bdf8"
-          strokeWidth="1.2"
-          strokeDasharray="3 3"
-          opacity="0.5"
-        />
-        <text x={scaleX(0) + 3} y={margin.top + 10} fill="#38bdf8" fontSize="7.5" fontWeight="bold">
-          0°C Freezing
-        </text>
-
-        {/* Atmospheric Layer Band Labels */}
-        {/* Tropopause ~11-14km */}
-        <rect
-          x={margin.left}
-          y={scaleY(14)}
-          width={innerWidth}
-          height={Math.max(2, scaleY(11) - scaleY(14))}
-          fill="#38bdf8"
-          opacity="0.16"
-        />
-        <text
-          x={margin.left + 8}
-          y={scaleY(12.5) + 3}
-          fill="#7dd3fc"
-          fontSize="9"
-          fontWeight="bold"
-        >
-          Tropopause
-        </text>
-
-        {/* Stratopause ~47-52km */}
-        <rect
-          x={margin.left}
-          y={scaleY(52)}
-          width={innerWidth}
-          height={Math.max(2, scaleY(47) - scaleY(52))}
-          fill="#cbd5e1"
-          opacity="0.14"
-        />
-        <text
-          x={margin.left + 8}
-          y={scaleY(49.5) + 3}
-          fill="#e2e8f0"
-          fontSize="9"
-          fontWeight="bold"
-        >
-          Stratopause
-        </text>
-
-        {/* Mesopause ~83-88km */}
-        <rect
-          x={margin.left}
-          y={scaleY(88)}
-          width={innerWidth}
-          height={Math.max(2, scaleY(83) - scaleY(88))}
-          fill="#cbd5e1"
-          opacity="0.14"
-        />
-        <text
-          x={margin.left + 8}
-          y={scaleY(85.5) + 3}
-          fill="#e2e8f0"
-          fontSize="9"
-          fontWeight="bold"
-        >
-          Mesopause
-        </text>
-
-        {/* Atmospheric Layer Labels */}
-        <text
-          x={width / 2 + 10}
-          y={scaleY(4)}
-          fill="#38bdf8"
-          fontSize="10"
-          fontWeight="bold"
-          textAnchor="middle"
-          opacity="0.7"
-        >
-          Troposphere
-        </text>
-        <text
-          x={width / 2 + 10}
-          y={scaleY(28)}
-          fill="#38bdf8"
-          fontSize="10"
-          fontWeight="bold"
-          textAnchor="middle"
-          opacity="0.7"
-        >
-          Stratosphere
-        </text>
-        <text
-          x={width / 2 + 10}
-          y={scaleY(68)}
-          fill="#38bdf8"
-          fontSize="10"
-          fontWeight="bold"
-          textAnchor="middle"
-          opacity="0.7"
-        >
-          Mesosphere
-        </text>
-        <text
-          x={width / 2 + 10}
-          y={scaleY(115)}
-          fill="#38bdf8"
-          fontSize="10"
-          fontWeight="bold"
-          textAnchor="middle"
-          opacity="0.7"
-        >
-          Thermosphere
-        </text>
-
-        {/* Y Gridlines & Labels */}
-        {yTicks.map((tick, idx) => (
-          <g key={`y-${idx}`}>
-            <line
-              x1={margin.left}
-              y1={scaleY(tick.alt_km)}
-              x2={width - margin.right}
-              y2={scaleY(tick.alt_km)}
-              stroke="#334155"
-              strokeWidth="0.8"
-              strokeDasharray={tick.alt_km === 0 ? "none" : "2 3"}
-              opacity={tick.alt_km === 0 ? "0.8" : "0.35"}
-            />
-            <text
-              x={margin.left - 4}
-              y={scaleY(tick.alt_km) + 3}
-              fill="#94a3b8"
-              fontSize="8"
-              textAnchor="end"
-            >
-              {tick.labelLeft}
-            </text>
-            <text
-              x={width - margin.right + 4}
-              y={scaleY(tick.alt_km) + 3}
-              fill="#94a3b8"
-              fontSize="8"
-              textAnchor="start"
-            >
-              {tick.labelRight}
-            </text>
-          </g>
-        ))}
-
-        {/* X Gridlines */}
-        {xTicks.map((t) => (
-          <g key={`x-${t}`}>
-            <line
-              x1={scaleX(t)}
-              y1={margin.top}
-              x2={scaleX(t)}
-              y2={height - margin.bottom}
-              stroke="#334155"
-              strokeWidth="0.8"
-              strokeDasharray="2 3"
-              opacity="0.3"
-            />
-            <text
-              x={scaleX(t)}
-              y={height - margin.bottom + 14}
-              fill="#94a3b8"
-              fontSize="8"
-              textAnchor="middle"
-            >
-              {t}
-            </text>
-          </g>
-        ))}
-
-        {/* Sounding Curve Line */}
-        {pathD && (
-          <path
-            d={pathD}
-            fill="none"
-            stroke="#facc15"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            filter="url(#yellowGlow)"
+          {/* Background Rect */}
+          <rect
+            x={margin.left}
+            y={margin.top}
+            width={innerWidth}
+            height={innerHeight}
+            fill="url(#skyGradient)"
+            rx="8"
           />
-        )}
 
-        {/* Sounding Data Point Markers */}
-        {sortedPoints.map((pt, idx) => {
-          const cx = scaleX(pt.temp_c);
-          const cy = scaleY(pt.alt_km);
-          const isSelected = activePoint === pt;
-          return (
-            <g key={idx}>
-              <circle
-                cx={cx}
-                cy={cy}
-                r={isSelected ? 6 : 3.5}
-                fill={pt.alt_km < 0 ? "#f97316" : "#facc15"}
-                stroke="#000"
-                strokeWidth={isSelected ? 2 : 1.5}
-                className="transition-all"
+          {/* Surface Ground Baseline */}
+          <line
+            x1={margin.left}
+            y1={scaleY(0)}
+            x2={width - margin.right}
+            y2={scaleY(0)}
+            stroke="#e2e8f0"
+            strokeWidth="1.5"
+            opacity="0.8"
+          />
+          <text x={margin.left + 6} y={scaleY(0) - 4} fill="#e2e8f0" fontSize="8" fontWeight="bold">
+            Ground Level (0m)
+          </text>
+
+          {/* 0°C Freezing Isotherm (Vertical Dashed Cyan Line) */}
+          <line
+            x1={scaleX(0)}
+            y1={margin.top}
+            x2={scaleX(0)}
+            y2={height - margin.bottom}
+            stroke="#38bdf8"
+            strokeWidth="1.2"
+            strokeDasharray="3 3"
+            opacity="0.5"
+          />
+          <text
+            x={scaleX(0) + 3}
+            y={margin.top + 10}
+            fill="#38bdf8"
+            fontSize="7.5"
+            fontWeight="bold"
+          >
+            0°C Freezing
+          </text>
+
+          {/* Atmospheric Layer Band Labels */}
+          {/* Tropopause ~11-14km */}
+          <rect
+            x={margin.left}
+            y={scaleY(14)}
+            width={innerWidth}
+            height={Math.max(2, scaleY(11) - scaleY(14))}
+            fill="#38bdf8"
+            opacity="0.16"
+          />
+          <text
+            x={margin.left + 8}
+            y={scaleY(12.5) + 3}
+            fill="#7dd3fc"
+            fontSize="9"
+            fontWeight="bold"
+          >
+            Tropopause
+          </text>
+
+          {/* Stratopause ~47-52km */}
+          <rect
+            x={margin.left}
+            y={scaleY(52)}
+            width={innerWidth}
+            height={Math.max(2, scaleY(47) - scaleY(52))}
+            fill="#cbd5e1"
+            opacity="0.14"
+          />
+          <text
+            x={margin.left + 8}
+            y={scaleY(49.5) + 3}
+            fill="#e2e8f0"
+            fontSize="9"
+            fontWeight="bold"
+          >
+            Stratopause
+          </text>
+
+          {/* Mesopause ~83-88km */}
+          <rect
+            x={margin.left}
+            y={scaleY(88)}
+            width={innerWidth}
+            height={Math.max(2, scaleY(83) - scaleY(88))}
+            fill="#cbd5e1"
+            opacity="0.14"
+          />
+          <text
+            x={margin.left + 8}
+            y={scaleY(85.5) + 3}
+            fill="#e2e8f0"
+            fontSize="9"
+            fontWeight="bold"
+          >
+            Mesopause
+          </text>
+
+          {/* Atmospheric Layer Labels */}
+          <text
+            x={width / 2 + 10}
+            y={scaleY(4)}
+            fill="#38bdf8"
+            fontSize="10"
+            fontWeight="bold"
+            textAnchor="middle"
+            opacity="0.7"
+          >
+            Troposphere
+          </text>
+          <text
+            x={width / 2 + 10}
+            y={scaleY(28)}
+            fill="#38bdf8"
+            fontSize="10"
+            fontWeight="bold"
+            textAnchor="middle"
+            opacity="0.7"
+          >
+            Stratosphere
+          </text>
+          <text
+            x={width / 2 + 10}
+            y={scaleY(68)}
+            fill="#38bdf8"
+            fontSize="10"
+            fontWeight="bold"
+            textAnchor="middle"
+            opacity="0.7"
+          >
+            Mesosphere
+          </text>
+          <text
+            x={width / 2 + 10}
+            y={scaleY(115)}
+            fill="#38bdf8"
+            fontSize="10"
+            fontWeight="bold"
+            textAnchor="middle"
+            opacity="0.7"
+          >
+            Thermosphere
+          </text>
+
+          {/* Y Gridlines & Labels */}
+          {yTicks.map((tick, idx) => (
+            <g key={`y-${idx}`}>
+              <line
+                x1={margin.left}
+                y1={scaleY(tick.alt_km)}
+                x2={width - margin.right}
+                y2={scaleY(tick.alt_km)}
+                stroke="#334155"
+                strokeWidth="0.8"
+                strokeDasharray={tick.alt_km === 0 ? "none" : "2 3"}
+                opacity={tick.alt_km === 0 ? "0.8" : "0.35"}
               />
-              <circle cx={cx} cy={cy} r="14" fill="transparent" />
+              <text
+                x={margin.left - 4}
+                y={scaleY(tick.alt_km) + 3}
+                fill="#94a3b8"
+                fontSize="8"
+                textAnchor="end"
+              >
+                {tick.labelLeft}
+              </text>
+              <text
+                x={width - margin.right + 4}
+                y={scaleY(tick.alt_km) + 3}
+                fill="#94a3b8"
+                fontSize="8"
+                textAnchor="start"
+              >
+                {tick.labelRight}
+              </text>
             </g>
-          );
-        })}
+          ))}
 
-        {/* Crosshair Overlay on Hover */}
-        {activePoint && (
-          <g>
-            <line
-              x1={margin.left}
-              y1={scaleY(activePoint.alt_km)}
-              x2={width - margin.right}
-              y2={scaleY(activePoint.alt_km)}
-              stroke="#facc15"
-              strokeWidth="1.0"
-              strokeDasharray="3 3"
-            />
-            <line
-              x1={scaleX(activePoint.temp_c)}
-              y1={margin.top}
-              x2={scaleX(activePoint.temp_c)}
-              y2={height - margin.bottom}
-              stroke="#facc15"
-              strokeWidth="1.0"
-              strokeDasharray="3 3"
-            />
-          </g>
-        )}
+          {/* X Gridlines */}
+          {xTicks.map((t) => (
+            <g key={`x-${t}`}>
+              <line
+                x1={scaleX(t)}
+                y1={margin.top}
+                x2={scaleX(t)}
+                y2={height - margin.bottom}
+                stroke="#334155"
+                strokeWidth="0.8"
+                strokeDasharray="2 3"
+                opacity="0.3"
+              />
+              <text
+                x={scaleX(t)}
+                y={height - margin.bottom + 14}
+                fill="#94a3b8"
+                fontSize="8"
+                textAnchor="middle"
+              >
+                {t}
+              </text>
+            </g>
+          ))}
 
-        {/* X-axis title */}
-        <text
-          x={width / 2}
-          y={height - 5}
-          fill="#e2e8f0"
-          fontSize="9"
-          fontWeight="bold"
-          textAnchor="middle"
-        >
-          Temperature °C
-        </text>
-      </svg>
+          {/* Sounding Curve Line */}
+          {pathD && (
+            <path
+              d={pathD}
+              fill="none"
+              stroke="#facc15"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              filter="url(#yellowGlow)"
+            />
+          )}
+
+          {/* Sounding Data Point Markers */}
+          {sortedPoints.map((pt, idx) => {
+            const cx = scaleX(pt.temp_c);
+            const cy = scaleY(pt.alt_km);
+            const isSelected = activePoint === pt;
+            return (
+              <g key={idx}>
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={isSelected ? 6 : 3.5}
+                  fill={pt.alt_km < 0 ? "#f97316" : "#facc15"}
+                  stroke="#000"
+                  strokeWidth={isSelected ? 2 : 1.5}
+                  className="transition-all"
+                />
+                <circle cx={cx} cy={cy} r="14" fill="transparent" />
+              </g>
+            );
+          })}
+
+          {/* Crosshair Overlay on Hover */}
+          {activePoint && (
+            <g>
+              <line
+                x1={margin.left}
+                y1={scaleY(activePoint.alt_km)}
+                x2={width - margin.right}
+                y2={scaleY(activePoint.alt_km)}
+                stroke="#facc15"
+                strokeWidth="1.0"
+                strokeDasharray="3 3"
+              />
+              <line
+                x1={scaleX(activePoint.temp_c)}
+                y1={margin.top}
+                x2={scaleX(activePoint.temp_c)}
+                y2={height - margin.bottom}
+                stroke="#facc15"
+                strokeWidth="1.0"
+                strokeDasharray="3 3"
+              />
+            </g>
+          )}
+
+          {/* X-axis title */}
+          <text
+            x={width / 2}
+            y={height - 5}
+            fill="#e2e8f0"
+            fontSize="9"
+            fontWeight="bold"
+            textAnchor="middle"
+          >
+            Temperature °C
+          </text>
+        </svg>
       </div>
 
       {/* Detail Card with Multi-Parameter Sounding Metrics */}
@@ -540,7 +550,8 @@ export default function SoundingChart({ sounding, pod }: Props) {
       ) : (
         <div className="shrink-0 mt-2 sm:mt-3 text-center text-[10px] text-muted-foreground py-1">
           <span className="hidden sm:inline">Hover along</span>
-          <span className="sm:hidden">Tap or drag across</span> graph points to inspect temperature, pressure, humidity & wind
+          <span className="sm:hidden">Tap or drag across</span> graph points to inspect temperature,
+          pressure, humidity & wind
         </div>
       )}
     </div>

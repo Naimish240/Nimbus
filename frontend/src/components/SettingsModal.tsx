@@ -62,50 +62,54 @@ export function SettingsModal({
 
   const [health, setHealth] = useState<HealthState>({ status: "idle" });
 
-  const checkHealth = useCallback(async (targetUrl?: string) => {
-    const base = (targetUrl ?? apiUrl).replace(/\/+$/, "");
-    setHealth({ status: "checking" });
-    const start = performance.now();
-    try {
-      const res = await fetch(`${base}/`, { signal: AbortSignal.timeout(5000) });
-      const latency = Math.round(performance.now() - start);
-      if (res.ok) {
-        let text = "";
-        try {
-          const json = await res.json();
-          text = JSON.stringify(json);
-        } catch {
-          text = await res.text();
+  const checkHealth = useCallback(
+    async (targetUrl?: string) => {
+      const base = (targetUrl ?? apiUrl).replace(/\/+$/, "");
+      setHealth({ status: "checking" });
+      const start = performance.now();
+      try {
+        const res = await fetch(`${base}/`, { signal: AbortSignal.timeout(5000) });
+        const latency = Math.round(performance.now() - start);
+        if (res.ok) {
+          let text = "";
+          try {
+            const json = await res.json();
+            text = JSON.stringify(json);
+          } catch {
+            text = await res.text();
+          }
+          setHealth({
+            status: "healthy",
+            latencyMs: latency,
+            statusCode: res.status,
+            message: text,
+            timestamp: new Date(),
+          });
+        } else {
+          setHealth({
+            status: "error",
+            latencyMs: latency,
+            statusCode: res.status,
+            message: `HTTP ${res.status} ${res.statusText}`,
+            timestamp: new Date(),
+          });
         }
-        setHealth({
-          status: "healthy",
-          latencyMs: latency,
-          statusCode: res.status,
-          message: text,
-          timestamp: new Date(),
-        });
-      } else {
+      } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e));
+        const latency = Math.round(performance.now() - start);
         setHealth({
           status: "error",
           latencyMs: latency,
-          statusCode: res.status,
-          message: `HTTP ${res.status} ${res.statusText}`,
+          message:
+            err.name === "TimeoutError"
+              ? "Connection timed out (5s)"
+              : err.message || "Server unreachable",
           timestamp: new Date(),
         });
       }
-    } catch (err: any) {
-      const latency = Math.round(performance.now() - start);
-      setHealth({
-        status: "error",
-        latencyMs: latency,
-        message:
-          err.name === "TimeoutError"
-            ? "Connection timed out (5s)"
-            : err.message || "Server unreachable",
-        timestamp: new Date(),
-      });
-    }
-  }, [apiUrl]);
+    },
+    [apiUrl],
+  );
 
   useEffect(() => {
     if (open) {
@@ -144,7 +148,9 @@ export function SettingsModal({
     setModelPref(model);
     try {
       localStorage.setItem("nimbus_forecast_model", model);
-    } catch {}
+    } catch {
+      /* storage unavailable */
+    }
     onForecastModelChange?.(model);
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2000);
@@ -154,7 +160,9 @@ export function SettingsModal({
     setUnitPref(unit);
     try {
       localStorage.setItem("nimbus_unit_pref", unit);
-    } catch {}
+    } catch {
+      /* storage unavailable */
+    }
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2000);
   };
@@ -209,17 +217,20 @@ export function SettingsModal({
           {/* Hero Card / App Description */}
           <div className="p-4 sm:p-5 rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg space-y-3">
             <p className="text-xs sm:text-sm text-foreground/80 leading-relaxed font-sans">
-              Nimbus is an open-source atmospheric dynamics platform delivering high-fidelity numerical
-              weather prediction (NOAA GFS & ECMWF IFS), interactive 2D OpenStreetMap navigation, deep
-              vertical atmospheric sounding profiles, and realistic 3D digital globe rendering with
-              volumetric clouds, wind streamlines, and physical optical phenomena detection.
+              Nimbus is an open-source atmospheric dynamics platform delivering high-fidelity
+              numerical weather prediction (NOAA GFS & ECMWF IFS), interactive 2D OpenStreetMap
+              navigation, deep vertical atmospheric sounding profiles, and realistic 3D digital
+              globe rendering with volumetric clouds, wind streamlines, and physical optical
+              phenomena detection.
             </p>
             <div className="pt-1">
               <div className="p-2.5 sm:p-3 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center gap-2 text-xs font-mono text-foreground shadow-sm">
                 <span>Made with</span>
                 <Heart className="h-3.5 w-3.5 text-rose-500 fill-rose-500 animate-pulse" />
                 <span>by</span>
-                <strong className="text-primary font-bold tracking-wide">WayHike Technologies</strong>
+                <strong className="text-primary font-bold tracking-wide">
+                  WayHike Technologies
+                </strong>
               </div>
             </div>
           </div>
@@ -239,9 +250,9 @@ export function SettingsModal({
                 </span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed font-sans">
-                Take a step-by-step guided tour of the entire Nimbus application. Learn how to navigate
-                the 2D map, drop coordinate pins to inspect vertical soundings, switch to the 3D globe,
-                and control atmospheric weather layers.
+                Take a step-by-step guided tour of the entire Nimbus application. Learn how to
+                navigate the 2D map, drop coordinate pins to inspect vertical soundings, switch to
+                the 3D globe, and control atmospheric weather layers.
               </p>
               <button
                 type="button"
@@ -352,7 +363,8 @@ export function SettingsModal({
                 )}
                 {health.status === "healthy" && (
                   <span className="flex items-center gap-1.5 text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" /> Online ({health.latencyMs}ms)
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />{" "}
+                    Online ({health.latencyMs}ms)
                   </span>
                 )}
                 {health.status === "error" && (
@@ -461,27 +473,39 @@ export function SettingsModal({
 
             <ul className="space-y-2 text-[11px] text-muted-foreground">
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
-                <span className="text-foreground/90 font-medium">CesiumJS 3D Virtual Globe Engine</span>
+                <span className="text-foreground/90 font-medium">
+                  CesiumJS 3D Virtual Globe Engine
+                </span>
                 <span className="text-muted-foreground">Cesium GS, Inc. (Apache 2.0)</span>
               </li>
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
-                <span className="text-foreground/90 font-medium">NOAA Global Forecast System (GFS 0.25°)</span>
+                <span className="text-foreground/90 font-medium">
+                  NOAA Global Forecast System (GFS 0.25°)
+                </span>
                 <span className="text-muted-foreground">NCEP / NOAA</span>
               </li>
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
-                <span className="text-foreground/90 font-medium">ECMWF Integrated Forecasting System (IFS 0.4°)</span>
+                <span className="text-foreground/90 font-medium">
+                  ECMWF Integrated Forecasting System (IFS 0.4°)
+                </span>
                 <span className="text-muted-foreground">ECMWF Open Data</span>
               </li>
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
-                <span className="text-foreground/90 font-medium">Sentinel-2 Cloudless Global Mosaic</span>
+                <span className="text-foreground/90 font-medium">
+                  Sentinel-2 Cloudless Global Mosaic
+                </span>
                 <span className="text-muted-foreground">EOX / Copernicus / ESA</span>
               </li>
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
-                <span className="text-foreground/90 font-medium">World Elevation 3D Terrain Service</span>
+                <span className="text-foreground/90 font-medium">
+                  World Elevation 3D Terrain Service
+                </span>
                 <span className="text-muted-foreground">ArcGIS Elevation</span>
               </li>
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
-                <span className="text-foreground/90 font-medium">World Transportation & Highway Overlay</span>
+                <span className="text-foreground/90 font-medium">
+                  World Transportation & Highway Overlay
+                </span>
                 <span className="text-muted-foreground">Esri / Garmin / HERE / © OSM</span>
               </li>
             </ul>
@@ -491,4 +515,3 @@ export function SettingsModal({
     </div>
   );
 }
-

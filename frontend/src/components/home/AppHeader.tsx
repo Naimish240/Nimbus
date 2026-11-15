@@ -1,0 +1,61 @@
+import { Compass, Map, Settings } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { LatLon } from "@/lib/api-types";
+
+export function AppHeader({
+  location,
+  view,
+  onReturnTo2D,
+  onOpenSettings,
+}: {
+  location: LatLon;
+  view: "2d" | "3d";
+  onReturnTo2D: () => void;
+  onOpenSettings: () => void;
+}) {
+  return (
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between p-4 sm:p-6 gap-4">
+      <div
+        id="tour-brand-header"
+        className="glass-pill pointer-events-auto flex items-center gap-3 px-4 py-2 text-foreground shadow-2xl"
+      >
+        <span className="text-primary">
+          <Compass className="h-5 w-5" />
+        </span>
+        <div>
+          <h1 className="text-sm font-bold tracking-wide">Nimbus</h1>
+          <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">
+            {location.lat.toFixed(2)}°N · {location.lon.toFixed(2)}°E
+          </p>
+        </div>
+      </div>
+
+      {/* Header Right Actions: Return to 2D Map (in 3D mode) & Settings */}
+      <div className="pointer-events-auto flex items-center gap-2">
+        {view === "3d" && (
+          <Button
+            id="tour-return-2d-btn"
+            className="glass-pill px-3 py-2 text-xs font-mono font-medium flex items-center gap-1.5 text-foreground hover:text-primary transition-colors"
+            variant="ghost"
+            type="button"
+            onClick={() => onReturnTo2D()}
+          >
+            <Map className="h-4 w-4 text-primary" />
+            <span className="hidden sm:inline">Return to Map</span>
+          </Button>
+        )}
+
+        <button
+          id="tour-settings-btn"
+          type="button"
+          onClick={() => onOpenSettings()}
+          className="glass-pill px-3 py-2 text-xs font-mono font-medium text-foreground hover:text-primary transition-colors flex items-center gap-1.5 cursor-pointer"
+          title="App Settings & Tour"
+        >
+          <Settings className="h-4 w-4 text-primary" />
+          <span className="hidden sm:inline">Settings</span>
+        </button>
+      </div>
+    </header>
+  );
+}

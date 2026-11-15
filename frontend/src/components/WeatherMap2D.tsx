@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "react";
+import type * as Leaflet from "leaflet";
+import type { GridPoint } from "@/lib/api-types";
 
 export type LatLon = { lat: number; lon: number };
 export type WeatherLayer = "temperature" | "clouds" | "humidity" | "precipitation" | "wind";
@@ -6,7 +8,7 @@ export type WeatherLayer = "temperature" | "clouds" | "humidity" | "precipitatio
 type Props = {
   center: LatLon;
   hour?: number;
-  forecastData?: any[] | null;
+  forecastData?: GridPoint[] | null;
   selectedProfile?: LatLon | null;
   windLevel?: number;
   onWindLevelChange?: (level: number) => void;
@@ -29,17 +31,17 @@ export default function WeatherMap2D({
   registerResolver,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<any>(null);
-  const markerRef = useRef<any>(null);
+  const mapRef = useRef<Leaflet.Map | null>(null);
+  const markerRef = useRef<Leaflet.Marker | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
 
   useEffect(() => {
     let disposed = false;
-    let map: any;
+    let map: Leaflet.Map | undefined;
 
     import("leaflet").then((mod) => {
-      const L: any = (mod as any).default ?? mod;
+      const L = ("default" in mod ? mod.default : mod) as typeof Leaflet;
       if (disposed || !containerRef.current || mapRef.current) return;
 
       map = L.map(containerRef.current, {
@@ -60,7 +62,7 @@ export default function WeatherMap2D({
         attribution: "&copy; OpenStreetMap contributors",
       }).addTo(map);
 
-      map.on("click", (event: any) => {
+      map.on("click", (event: Leaflet.LeafletMouseEvent) => {
         clickRef.current({ lat: event.latlng.lat, lon: event.latlng.lng });
       });
 
@@ -69,7 +71,10 @@ export default function WeatherMap2D({
           const rect = containerRef.current?.getBoundingClientRect();
           const localX = rect ? x - rect.left : x;
           const localY = rect ? y - rect.top : y;
-          const point = map.containerPointToLatLng([localX, localY]);
+          const point = mapRef.current?.containerPointToLatLng([localX, localY]) ?? {
+            lat: 0,
+            lng: 0,
+          };
           return { lat: point.lat, lon: point.lng };
         });
       }
@@ -94,7 +99,7 @@ export default function WeatherMap2D({
   // Update pinned marker on selectedProfile
   useEffect(() => {
     import("leaflet").then((mod) => {
-      const L: any = (mod as any).default ?? mod;
+      const L = ("default" in mod ? mod.default : mod) as typeof Leaflet;
       const map = mapRef.current;
       if (!map) return;
 

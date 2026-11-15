@@ -21,9 +21,7 @@ export interface WalkthroughCallbacks {
  * 5. Returning to 2D Map & Settings
  */
 export function startAppWalkthrough(callbacks?: WalkthroughCallbacks) {
-  let driverObj: Driver;
-
-  driverObj = driver({
+  const driverObj: Driver = driver({
     showProgress: true,
     progressText: "Step {{current}} of {{total}}",
     animate: true,

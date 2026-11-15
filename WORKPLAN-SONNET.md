@@ -80,24 +80,51 @@ Done 2026-11-15 (Sonnet). Notes:
 
 Needs: S1. Do this before S4; it makes the 3D rewrite much easier.
 
-- [ ] Split [WeatherGlobe.tsx](frontend/src/components/WeatherGlobe.tsx) (1,460 lines) into a viewer
+- [x] Split [WeatherGlobe.tsx](frontend/src/components/WeatherGlobe.tsx) (1,460 lines) into a viewer
       shell plus one module per layer (clouds, wind, rain, heatmap, effects), each with
       `build / update / dispose`. Same for [index.tsx](frontend/src/routes/index.tsx) (1,183 lines):
       pull out the timeline, layer panel, and location panel. No behaviour change in this step.
-- [ ] Move data fetching to React Query. It is installed and its provider is mounted, but nothing
+- [x] Move data fetching to React Query. It is installed and its provider is mounted, but nothing
       uses it; both fetches are hand-written `useEffect`s. Cache per (model, time, bbox) and prefetch
       the next hours so timeline playback does not stall on a fresh read every 1.8 s.
-- [ ] Type the API responses. Forecast and profile data are `any` throughout (32 `any`s in the globe
+- [x] Type the API responses. Forecast and profile data are `any` throughout (32 `any`s in the globe
       component), which is how invented fallbacks like `best.temp ?? best.t2m ?? 18.5` survive.
-- [ ] Show errors and empty states. Failures only reach `console.error` and the UI keeps showing
+- [x] Show errors and empty states. Failures only reach `console.error` and the UI keeps showing
       defaults as if they were a forecast. Use the `sonner` toasts already in the project, and state
       the data's cycle and valid time on screen.
-- [ ] The tooltip position is written to React state every animation frame
+- [x] The tooltip position is written to React state every animation frame
       ([WeatherGlobe.tsx:1238](frontend/src/components/WeatherGlobe.tsx:1238)), re-rendering the whole
       component at 60 fps. Position it through a ref and a CSS transform.
 
 Done when: `tsc --noEmit` and `eslint` pass, and the app behaves as before with the backend up and
 shows a clear message with it down.
+
+Done 2026-11-15 (Sonnet). Notes:
+
+- `WeatherGlobe.tsx` is now a 400-line shell. Layers live in `components/globe/layers/` (clouds, wind,
+  heatmap, rain, effects) as `{build, update, dispose}` objects sharing a `LayerContext`; the scene
+  setup is `globe/scene.ts` and the tooltip is `globe/GlobeTooltip.tsx`. `routes/index.tsx` is about
+  300 lines and composes `components/home/*` panels.
+- Types are in `lib/api-types.ts`, fetching in `lib/api.ts` and React Query. Queries are keyed by
+  (model, point, valid time) and the next two steps are prefetched. 4xx answers are not retried.
+- The timeline now comes from `/forecasts/{model}/times` (`hooks/use-timeline.ts`), not "now + 25 h",
+  so GFS shows hourly steps and IFS 3-hourly. Queries wait for it. The slider labels are generated
+  from the steps.
+- Errors show as persistent toasts that clear on recovery, and the data run and valid time are shown
+  under the timeline. The panel no longer shows 12.4 km visibility or 0 for missing values ("--").
+- The tooltip moves by writing a CSS transform through a ref; it re-renders only when its numbers
+  change. Layers also rebuild when the forecast grid arrives, which the old effect did not do.
+- Small behaviour changes: wind no longer replaces a true 0 m/s with the point's wind (the `|| u` bug),
+  the nearest-grid-point fallback runs when the data changes instead of every frame, and the
+  `navigate()` call that caused the one `tsc` error now names its route.
+- Still open for S4: the invented defaults inside the globe's live values (68% cloud, 12.4 km), the
+  random clouds, rain streaks and lightning, and the unused `forecastData`/`layer`/`windLevel`
+  props on `WeatherMap2D`.
+- `tsc --noEmit` and `eslint` pass (6 react-refresh warnings remain in the generated `ui/` files).
+  Checked in the browser against the backend: 2D pin, profile panel, 3D globe, sheet pages, heatmap
+  exclusivity, tooltip, and the server-down toast. The globe's imagery is dark here, so I could not
+  judge how the layers look.
+
 
 ## S4: 3D view driven by data (first version)
 
