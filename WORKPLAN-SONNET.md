@@ -423,13 +423,19 @@ Rainbow (first version):
 
 - [ ] Show it when the pin's rainbow score is 40% or more (sun between 0° and 42°, rain, broken
       cloud), and on the "3D Rainbow" button.
-- [ ] Make it large and obvious: a full semicircular arc in the direction opposite the sun, sized
+- [ ] Make it large and obvious, and make it a **semicircle** (owner's choice, 2026-11-15: "that's
+      what people expect"): an arch standing on the ground in the direction opposite the sun, sized
       to the view (about a third of the camera range across, re-sized when the camera zooms), not
-      to the true distance of the rain.
+      to the true distance of the rain. Never a full ring, at any zoom.
 - [ ] Make it look like a rainbow: smooth red-to-violet gradient with red outside, soft edges,
       fading toward the ground, a fainter secondary bow outside it, and a slightly brighter sky
       inside the arc. No hard-edged lines.
 - [ ] Do not stretch it with the vertical exaggeration (it must stay circular).
+
+Quality bar (owner, 2026-11-15): more realism is welcome for both effects, but **neither may look
+worse than the version at commit `c49b061`**. That commit is the baseline. Capture screenshots or a
+short recording of it first (same pin, time, zoom and a forced-on effect), compare each change
+against them, and keep the baseline rendering if a change does not clearly beat it.
 
 Shared:
 
@@ -456,7 +462,15 @@ Progress 2026-11-15 (Sonnet), partly done:
 - **Held on purpose**: deleting the unused `components/ui/*` files and their dependencies, and removing
   the `/settings` route. The user wants the menus left as they are until they say what to change, so
   nothing was removed or restructured.
-- **Not done**: bundling Cesium from npm. Deferred until the O3 shader testing is finished and the
-  camera restore (done by the Opus session) has landed, because it swaps the Cesium build under both.
-  Google Fonts are also still loaded from the network (system fonts are the fallback).
+- Done later the same day: Cesium is bundled from npm (`cesium@1.121.1`, the version the CDN loader pointed
+  at). `src/lib/cesium-loader.ts` now does a dynamic `import("cesium")` and still returns the namespace
+  (also set on `window.Cesium`). Workers, textures and widget images are copied to `public/cesium` by
+  `scripts/copy-cesium.mjs` (runs on install, dev and build; the folder is gitignored). Three npm
+  `overrides` are needed to keep a consistent set: `@cesium/engine` 11.0.0, `@cesium/widgets` 8.0.0 and
+  `@zip.js/zip.js` 2.7.73, because newer releases of those break Cesium 1.121 at build time. Vite
+  needs `optimizeDeps.include: ["cesium"]` or the dev server serves a stale pre-bundle after an install
+  ("504 Outdated Optimize Dep"). Checked in the browser: the globe renders, 32 local `/cesium/` assets
+  load, and the only external Cesium traffic is Ion for the OSM buildings. The build is about 5 MB of
+  JavaScript plus 7 MB of assets larger, which also goes into the APK.
+- Held, as above: UI deletion and the `/settings` route. Google Fonts are also still loaded from the network (system fonts are the fallback).
 

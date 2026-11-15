@@ -1,33 +1,29 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- Cesium is loaded from a CDN at runtime and has no bundled types */
-const CESIUM_VERSION = "1.121";
-const BASE = `https://cesium.com/downloads/cesiumjs/releases/${CESIUM_VERSION}/Build/Cesium/`;
+/* eslint-disable @typescript-eslint/no-explicit-any -- Cesium ships types, but the layers treat it as an untyped namespace */
 
 let promise: Promise<any> | null = null;
 
-/** Loads CesiumJS from the official CDN on the client only. */
+/**
+ * Loads CesiumJS from the npm package (version pinned in package.json), on the client only. Its
+ * workers, textures and widget images are served from `public/cesium`, copied there by
+ * `scripts/copy-cesium.mjs`, so nothing is fetched from a CDN and the Android app works offline.
+ * The returned namespace is also set on `window.Cesium`, as the old CDN build did.
+ */
 export function loadCesium(): Promise<any> {
   if (typeof window === "undefined") {
     return Promise.reject(new Error("Cesium can only load in the browser"));
   }
-  const w = window as any;
-  if (w.Cesium) return Promise.resolve(w.Cesium);
   if (promise) return promise;
-
-  promise = new Promise((resolve, reject) => {
-    w.CESIUM_BASE_URL = BASE;
-
-    const css = document.createElement("link");
-    css.rel = "stylesheet";
-    css.href = `${BASE}Widgets/widgets.css`;
-    document.head.appendChild(css);
-
-    const script = document.createElement("script");
-    script.src = `${BASE}Cesium.js`;
-    script.async = true;
-    script.onload = () => resolve(w.Cesium);
-    script.onerror = () => reject(new Error("Failed to load CesiumJS"));
-    document.head.appendChild(script);
+  const w = window as any;
+  // Must be set before Cesium is imported: it reads it once to locate its workers and assets.
+  w.CESIUM_BASE_URL = `${import.meta.env.BASE_URL}cesium/`;
+  promise = Promise.all([import("cesium"), import("cesium/Build/Cesium/Widgets/widgets.css")]).then(
+    ([Cesium]) => {
+      w.Cesium = Cesium;
+      return Cesium as any;
+    },
+  );
+  promise.catch(() => {
+    promise = null; // let a later call retry
   });
-
   return promise;
 }
