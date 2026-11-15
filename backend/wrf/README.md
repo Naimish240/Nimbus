@@ -66,3 +66,20 @@ See the "Measured limits" section of `WORKPLAN.md` at the repo root.
 
 Fixtures for post-processing tests are kept outside git (they are 88 MB) in
 `data/fixtures/wrf/o1_delhi_20261115_00z/`: `wrfout` for 03z and 04z, the 03z `met_em`, and the namelists.
+
+## Through the API (S7)
+
+`POST /wrf/submit` (header `X-WRF-Password`) validates the request against the limits in
+`wrf/validation.py`, stores it, and queues it. One worker runs jobs one at a time:
+
+1. write the run directory (`data/wrf_runs/<id>/`: namelists and `run_wrf.sh`);
+2. stage GFS input into `<run>/input/` (missing hours are downloaded from NOMADS for the domain plus 5°);
+3. start a sibling `ncar/iwrf` container with `data/` mounted at `/data` (`HOST_DATA_DIR` says where
+   `data/` is on the Docker host), the geog data at `/data/geog/WPS_GEOG_LOW_RES/`;
+4. follow `run.log` and `rsl.out.0000` for progress (`GET /wrf/jobs/<id>`, `/wrf/jobs/<id>/logs`);
+5. turn the `wrfout_d01_*` files into volumes in `data/wrf_volumes/<id>/`, served by
+   `GET /volume/wrf?run_id=<id>&time=<ISO>` and listed by `GET /wrf/runs`.
+
+Restarting the backend is safe: `recover_jobs()` re-attaches to a container that is still running,
+fails a run whose container is gone, and re-queues jobs that had not started. The newest
+`WRF_KEEP_RUNS` finished runs keep their files; older ones are deleted and shown as `EXPIRED`.

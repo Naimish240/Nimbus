@@ -12,6 +12,13 @@ services:
       - DB_PATH=db/forecasts.db
       - WRF_RUN_PASSWORD=${WRF_RUN_PASSWORD:?set WRF_RUN_PASSWORD in .env or the stack environment}
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
+      # WRF runs start sibling containers, so the Docker daemon must be told where the data
+      # directory is ON THE HOST (an absolute path, or the name of a volume mounted at /app/data).
+      - HOST_DATA_DIR=${HOST_DATA_DIR:-}
+      - WRF_IMAGE=${WRF_IMAGE:-ncar/iwrf:20241203}
+      - WRF_NPROCS=${WRF_NPROCS:-4}
+      - WRF_MEM_LIMIT=${WRF_MEM_LIMIT:-8g}
+      - WRF_SHM_SIZE=${WRF_SHM_SIZE:-4G}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,capacitor://localhost,http://192.168.1.4:5173,http://192.168.1.4:8000,https://nimbus-server.wayhike.com,null}
     volumes:
       # Persist forecast datasets and database

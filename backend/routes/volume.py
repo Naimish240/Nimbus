@@ -6,6 +6,7 @@ request and cached on disk, so later requests for the same (cycle, hour, box) ar
 import datetime as dt
 import math
 import os
+import re
 import threading
 from typing import Optional
 
@@ -57,9 +58,36 @@ def _parse_bbox(raw: Optional[str]) -> tuple:
     return w, s, e, n
 
 
+def _wrf_volume(run_id: str, time: Optional[str]) -> FileResponse:
+    """A completed WRF run's volume nearest to `time`. The whole domain is returned (bbox is ignored)."""
+    from routes.wrf import volume_files, volume_time
+
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
+        raise HTTPException(status_code=400, detail="invalid run_id")
+    files = volume_files(run_id)
+    if not files:
+        raise HTTPException(status_code=404, detail=f"No volumes for WRF run {run_id}")
+    target = ff.parse_time(time)
+    best = min(files, key=lambda f: abs((volume_time(f) - target).total_seconds()))
+    gap_h = abs((volume_time(best) - target).total_seconds()) / 3600
+    if gap_h > 1.5:
+        raise HTTPException(
+            status_code=404,
+            detail=f"{target:%Y-%m-%dT%H:%MZ} is outside the run "
+                   f"({volume_time(files[0]):%Y-%m-%dT%H:%MZ} to {volume_time(files[-1]):%Y-%m-%dT%H:%MZ})",
+        )
+    return FileResponse(best, media_type="application/octet-stream",
+                        headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=3600"})
+
+
 @router.get("/{source}")
 def get_volume(source: str, time: Optional[str] = Query(None, description="ISO 8601 valid time; default now"),
-               bbox: Optional[str] = Query(None, description="west,south,east,north")):
+               bbox: Optional[str] = Query(None, description="west,south,east,north"),
+               run_id: Optional[str] = Query(None, description="WRF run id (source=wrf)")):
+    if source.lower() == "wrf":
+        if not run_id:
+            raise HTTPException(status_code=400, detail="source=wrf needs run_id")
+        return _wrf_volume(run_id, time)
     source = ff.validate_source(source)
     if source != "gfs":
         raise HTTPException(status_code=404, detail=f"No 3D volume data for {source.upper()}")

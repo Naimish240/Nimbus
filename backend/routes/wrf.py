@@ -1,19 +1,28 @@
-import uuid
 import datetime as dt
-from fastapi import APIRouter, HTTPException, Depends
-from pydantic import BaseModel
-from typing import Optional, List
-from database.database import get_db
-from database.models import WrfRuns
+import glob
+import os
+import re
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+
+from database.database import get_db
+from database.models import WrfDomains, WrfRuns
 from utils.security import require_wrf_auth
-from wrf.orchestrator import submit_job, cancel_job
+from wrf import orchestrator
+from wrf import settings as wrf_settings
+from wrf import validation
+from wrf.orchestrator import cancel_job, submit_job
 
 router = APIRouter(prefix="/wrf", tags=["wrf"])
 
+
 class WRFSubmitRequest(BaseModel):
-    domain_id: str
-    seed_model: str
+    domain_id: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    label: Optional[str] = Field(default=None, max_length=80)
+    seed_model: str = "gfs"
     physics_suite: str = "CONUS"
     center_lat: float
     center_lon: float
@@ -23,47 +32,120 @@ class WRFSubmitRequest(BaseModel):
     start_time: dt.datetime
     end_time: dt.datetime
 
+
+def _iso(t: Optional[dt.datetime]) -> Optional[str]:
+    if t is None:
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_to_dict(run: WrfRuns) -> Dict[str, Any]:
+    cfg = run.config or {}
+    return {
+        "id": run.id,
+        "domain_id": run.domain_id,
+        "status": run.status,
+        "progress": run.progress,
+        "error_msg": run.error_msg,
+        "seed_model": run.seed_model,
+        "physics_suite": run.physics_suite,
+        "init_time": run.init_time,
+        "start_time": run.start_time,
+        "end_time": run.end_time,
+        "duration_h": run.duration_h,
+        "center_lat": cfg.get("center_lat"),
+        "center_lon": cfg.get("center_lon"),
+        "grid_dx_m": cfg.get("grid_dx_m"),
+        "e_we": cfg.get("e_we"),
+        "e_sn": cfg.get("e_sn"),
+        "created": _iso(run.created_ts),
+        "started": _iso(run.started_at),
+        "finished": _iso(run.finished_at),
+    }
+
+
+@router.get("/limits")
+async def get_limits():
+    """What a run request may ask for, so the UI can validate before submitting."""
+    s = wrf_settings.load()
+    return {
+        "max_hours": s.max_hours,
+        "interval_hours": validation.INTERVAL_H,
+        "dx_m": [validation.MIN_DX_M, validation.MAX_DX_M],
+        "points_per_side": [validation.MIN_POINTS_SIDE, validation.MAX_POINTS_SIDE],
+        "max_points": s.max_points,
+        "max_active": s.max_active,
+        "cycle_hours": [0, 6, 12, 18],
+        "max_age_days": validation.NOMADS_KEEPS_DAYS,
+    }
+
+
+@router.get("/estimate")
+async def estimate(dx_m: int, e_we: int, e_sn: int, hours: int):
+    """Rough wall-clock minutes for a run, scaled from the measured laptop run (see WORKPLAN.md)."""
+    return {"minutes": validation.estimate_minutes(dx_m, e_we, e_sn, hours)}
+
+
 @router.post("/submit", dependencies=[Depends(require_wrf_auth)])
 async def submit_wrf_run(request: WRFSubmitRequest, db: Session = Depends(get_db)):
     """
     Queues a WRF run. The password goes in the X-WRF-Password header.
     """
-    duration_h = int((request.end_time - request.start_time).total_seconds() / 3600)
-    if duration_h <= 0:
-        raise HTTPException(status_code=400, detail="end_time must be after start_time")
-        
-    job_id = str(uuid.uuid4())
-    
+    s = wrf_settings.load()
+    start = request.start_time if request.start_time.tzinfo else request.start_time.replace(tzinfo=dt.timezone.utc)
+    end = request.end_time if request.end_time.tzinfo else request.end_time.replace(tzinfo=dt.timezone.utc)
     config = {
-        "id": job_id,
-        "domain_id": request.domain_id,
-        "init_time": request.start_time.strftime("%Y%m%d%H"),
-        "duration_h": duration_h,
-        "seed_model": request.seed_model,
+        "seed_model": request.seed_model.lower(),
         "physics_suite": request.physics_suite,
         "center_lat": request.center_lat,
         "center_lon": request.center_lon,
         "grid_dx_m": request.grid_dx_m,
         "e_we": request.e_we,
         "e_sn": request.e_sn,
-        "start_time": request.start_time,
-        "end_time": request.end_time
+        "start_time": start,
+        "end_time": end,
     }
-    
-    # Pass to orchestrator which will save to DB and queue it
+    errors = validation.validate(config, s)
+    if errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
+    if orchestrator.active_count() >= s.max_active:
+        raise HTTPException(status_code=429, detail=f"{s.max_active} runs are already queued or running")
+
+    job_id = orchestrator.new_job_id()
+    domain_id = request.domain_id or f"d_{job_id[:8]}"
+    config.update({
+        "id": job_id,
+        "domain_id": domain_id,
+        "label": request.label,
+        "init_time": start.strftime("%Y%m%d%H"),
+        "duration_h": int((end - start).total_seconds() // 3600),
+    })
     submit_job(config)
-    
     return {
         "status": "success",
         "message": "WRF run queued successfully.",
-        "job_id": job_id
+        "job_id": job_id,
+        "estimated_minutes": validation.estimate_minutes(
+            request.grid_dx_m, request.e_we, request.e_sn, config["duration_h"]),
     }
+
+
+@router.get("/domains")
+async def list_domains(db: Session = Depends(get_db)):
+    rows = db.query(WrfDomains).order_by(WrfDomains.created_ts.desc()).all()
+    return [
+        {"id": d.id, "label": d.label, "center_lat": d.center_lat, "center_lon": d.center_lon,
+         "grid_dx_m": d.grid_dx_m, "e_we": d.nx, "e_sn": d.ny}
+        for d in rows
+    ]
+
 
 @router.get("/jobs")
 async def list_jobs(db: Session = Depends(get_db)):
-    """List all WRF jobs."""
+    """All WRF jobs, newest first."""
     runs = db.query(WrfRuns).order_by(WrfRuns.created_ts.desc()).all()
-    return runs
+    return [run_to_dict(r) for r in runs]
+
 
 @router.get("/jobs/{job_id}")
 async def get_job_status(job_id: str, db: Session = Depends(get_db)):
@@ -71,7 +153,17 @@ async def get_job_status(job_id: str, db: Session = Depends(get_db)):
     run = db.query(WrfRuns).filter(WrfRuns.id == job_id).first()
     if not run:
         raise HTTPException(status_code=404, detail="Job not found")
-    return run
+    return run_to_dict(run)
+
+
+@router.get("/jobs/{job_id}/logs")
+async def get_job_logs(job_id: str, tail: int = Query(200, ge=1, le=2000)):
+    """The last lines of the run's log (run_wrf.sh output: stage lines, then WRF's own messages)."""
+    text = orchestrator.read_log(job_id, tail)
+    if text is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {"job_id": job_id, "lines": text.splitlines()}
+
 
 @router.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_wrf_auth)])
 async def cancel_wrf_job(job_id: str, db: Session = Depends(get_db)):
@@ -81,3 +173,40 @@ async def cancel_wrf_job(job_id: str, db: Session = Depends(get_db)):
         return {"status": "success", "message": f"Job {job_id} cancelled"}
     else:
         raise HTTPException(status_code=400, detail="Failed to cancel job. It may have already completed or failed.")
+
+
+# ── Completed runs, as selectable forecast sources ─────────────────────────
+
+_VOL_NAME = re.compile(r"^(\d{8}T\d{4})Z\.nvol\.gz$")
+
+
+def volume_files(job_id: str) -> List[str]:
+    """Post-processed volumes of a run, oldest valid time first."""
+    d = wrf_settings.volume_dir(job_id)
+    return sorted(f for f in glob.glob(os.path.join(d, "*.nvol.gz")) if _VOL_NAME.match(os.path.basename(f)))
+
+
+def volume_time(path: str) -> dt.datetime:
+    m = _VOL_NAME.match(os.path.basename(path))
+    return dt.datetime.strptime(m.group(1), "%Y%m%dT%H%M").replace(tzinfo=dt.timezone.utc)
+
+
+@router.get("/runs")
+async def list_completed_runs(db: Session = Depends(get_db)):
+    """Completed runs with their valid times and map extent, for the model selector."""
+    from volume import format as vf
+
+    out = []
+    runs = db.query(WrfRuns).filter(WrfRuns.status == "COMPLETED").order_by(WrfRuns.finished_at.desc()).all()
+    for run in runs:
+        files = volume_files(run.id)
+        if not files:
+            continue
+        header, _ = vf.read(files[0])
+        d = run_to_dict(run)
+        d.update({
+            "valid_times": [_iso(volume_time(f)) for f in files],
+            "bbox": header["grid"]["bbox"],
+        })
+        out.append(d)
+    return out

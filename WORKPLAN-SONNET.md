@@ -262,34 +262,60 @@ Needs: O1 (working `run_wrf.sh` and namelists). Unblocks: S8, O4.
 
 File: [orchestrator.py](backend/wrf/orchestrator.py), routes in [wrf.py](backend/routes/wrf.py).
 
-- [ ] Replace the simulated command with `run_wrf.sh` from O1. Mount run dir, geog (read-only), and
+- [x] Replace the simulated command with `run_wrf.sh` from O1. Mount run dir, geog (read-only), and
       GRIB input. Pass `shm_size`, `nano_cpus`/`mem_limit`, and the pinned image tag, all from
       environment variables so the laptop and server can differ without code changes.
-- [ ] Drop the `wps_geog` named volume as currently declared. Nothing populates it.
-- [ ] Stage inputs before launch: confirm GRIB files cover `start_time`–`end_time` and fail the job
+- [x] Drop the `wps_geog` named volume as currently declared. Nothing populates it.
+- [x] Stage inputs before launch: confirm GRIB files cover `start_time`–`end_time` and fail the job
       with a clear message if they do not.
-- [ ] Sibling-container mounts: the orchestrator passes paths to the Docker daemon, which resolves
+- [x] Sibling-container mounts: the orchestrator passes paths to the Docker daemon, which resolves
       them on the host, not inside the backend container. `HOST_DATA_DIR` is never set in
       [docker-compose.yml](backend/docker-compose.yml). Either set it in the stack, or mount the same
       named volumes by name into the i-WRF container (cleaner under Portainer).
-- [ ] Progress: tail `rsl.error.0000`, parse `Timing for main: time <date>` lines, write `progress`.
+- [x] Progress: tail `rsl.error.0000`, parse `Timing for main: time <date>` lines, write `progress`.
       Add `GET /wrf/jobs/{id}/logs`.
-- [ ] Output: with `frames_per_outfile = 1` WRF writes one file per hour, but `output_path` stores a
+- [x] Output: with `frames_per_outfile = 1` WRF writes one file per hour, but `output_path` stores a
       single filename. Store the run directory and list `wrfout_d0*` files.
-- [ ] After a run completes, run the O2 WRF post-processor so the volume endpoint can serve it.
-- [ ] Cancel bug: killing the container makes `container.wait()` return non-zero, and the worker then
+- [x] After a run completes, run the O2 WRF post-processor so the volume endpoint can serve it.
+- [x] Cancel bug: killing the container makes `container.wait()` return non-zero, and the worker then
       overwrites `CANCELLED` with `FAILED`. Re-read status before writing.
-- [ ] Containers leak when `run`/`wait` raises. Remove in a `finally`.
-- [ ] Restart recovery, required because every deploy restarts the backend: the queue is an
+- [x] Containers leak when `run`/`wait` raises. Remove in a `finally`.
+- [x] Restart recovery, required because every deploy restarts the backend: the queue is an
       in-memory list. On startup, re-attach to a still-running i-WRF container by its stored
       `container_id` or mark the run failed, and re-queue `QUEUED` rows.
-- [ ] Domains: `WrfRuns.domain_id` is a foreign key to `wrf_domains`, but nothing creates domain rows
+- [x] Domains: `WrfRuns.domain_id` is a foreign key to `wrf_domains`, but nothing creates domain rows
       (SQLite just doesn't enforce it). Either add `/wrf/domains` CRUD or store the domain on the run.
-- [ ] Validate requests: cap `e_we × e_sn`, duration, and grid spacing to the limits recorded in O1.
-- [ ] Delete old run directories (keep the last N).
+- [x] Validate requests: cap `e_we × e_sn`, duration, and grid spacing to the limits recorded in O1.
+- [x] Delete old run directories (keep the last N).
 
 Done when: `POST /wrf/submit` produces a completed run whose fields are served by the volume
 endpoint, and a backend restart mid-run does not lose the job.
+
+Done 2026-11-15 (Sonnet). **Not run against a real Docker daemon**: this user cannot reach
+`/var/run/docker.sock`, so the container launch, `images.pull`, `kill` and re-attach calls are tested
+against a fake Docker client only (`tests/test_wrf_orchestrator.py`). The first real submit on a
+machine with Docker is the real test; run it with a 6 h Delhi domain and watch `GET /wrf/jobs/<id>/logs`.
+Notes:
+
+- Code: `wrf/orchestrator.py` (queue, worker, launch, follow, finish, cancel, recovery, cleanup),
+  `wrf/settings.py` (env settings), `wrf/validation.py` (limits and the run-time estimate),
+  `wrf/staging.py`, `wrf/progress.py`, `database/migrate.py`. Settings are listed in `.env.example`.
+- The data directory is mounted whole at `/data` in the WRF container, so there is no separate geog
+  mount and no `wps_geog` volume; the geog path in `namelist.wps` is `/data/geog/WPS_GEOG_LOW_RES/`.
+  Set `HOST_DATA_DIR` (host path or volume name) when the backend runs in a container.
+- Limits (from the O1 measurement): 24 h, 30–200 points a side, at most 22,500 points, 3–27 km
+  spacing, start on a GFS cycle no older than 9 days, GFS seed only, five queued or running jobs.
+- The run request keeps its domain geometry inline; a `wrf_domains` row is created for each run so the
+  foreign key holds (`GET /wrf/domains`). `domain_id` is optional.
+- `output_path` now holds the run directory; the wrfout files are in `<run>/output/`. Volumes are in
+  `data/wrf_volumes/<id>/`. New columns are added to existing databases by `database/migrate.py`.
+- New routes: `GET /wrf/limits`, `/wrf/estimate`, `/wrf/domains`, `/wrf/runs` (completed runs with
+  times and extent), `/wrf/jobs/{id}/logs`, and `GET /volume/wrf?run_id=&time=`.
+- The WRF volume is regular in the Lambert grid, not in lat/lon. S8 must place columns by the `lat` /
+  `lon` fields (cloud and heatmap rectangles can use the bounding box as an approximation; about 2° of
+  rotation at Delhi).
+- 105 backend tests pass (`tests/test_wrf_*.py` are new; `tests/conftest.py` resets rate limits).
+
 
 ## S8: WRF in the UI
 

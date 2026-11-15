@@ -20,6 +20,8 @@ module_logger = get_module_logger(__name__)
 
 # Create tables based on SKILL.md flat layout (no Alembic)
 Base.metadata.create_all(bind=engine)
+from database.migrate import ensure_columns
+ensure_columns(engine)
 
 from utils.scheduler import start_scheduler, stop_scheduler
 from utils.security import allowed_origins, require_wrf_password
@@ -27,6 +29,12 @@ from utils.security import allowed_origins, require_wrf_password
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     require_wrf_password()  # refuse to start with no (or a known-leaked) password
+    try:
+        from wrf.orchestrator import recover_jobs
+
+        recover_jobs()  # re-attach to running containers, re-queue waiting jobs
+    except Exception:  # noqa: BLE001 - WRF trouble must not take the forecast API down
+        module_logger.exception("WRF job recovery failed")
     module_logger.info("=" * 80)
     module_logger.info("Nimbus Backend Starting Up")
     module_logger.info("=" * 80)
