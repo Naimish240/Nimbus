@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Cesium is loaded from a CDN at runtime and ships no bundled types here */
-import type { GridPoint, WindLevelGrid } from "@/lib/api-types";
+import type { SurfaceFields } from "@/lib/fields";
+import type { Volume } from "@/lib/volume";
 
 export type Cesium = any;
 export type CesiumViewer = any;
@@ -11,7 +12,7 @@ export type LayerToggles = {
   temp: boolean;
   humidity: boolean;
   wind: boolean;
-  visibility: boolean;
+  slice: boolean;
   roads: boolean;
 };
 
@@ -21,39 +22,27 @@ export const defaultLayerToggles: LayerToggles = {
   temp: false,
   humidity: false,
   wind: true,
-  visibility: true,
+  slice: false,
   roads: false,
 };
 
+export type SliceAxis = "we" | "sn";
+
 export type WeatherFeature = { kind: string; distance: string; value: string; movement: string };
 
-/** Atmospheric values at the focal point. Mutated every frame; layers read it live. */
-export interface LiveWeather {
-  lon: number;
-  lat: number;
-  alt: number;
-  azimuth: number;
-  tilt: number;
-  temp: number;
-  humidity: number;
-  precip: number;
-  clouds: number;
-  vis: number;
-  u10: number;
-  v10: number;
+/** Values at the focal point, from its point profile. Only the illustrative effects use them. */
+export interface PointWeather {
   thunder: boolean;
   lightningPoD: number;
   rainbowPoD: number;
   antisolarAzimuth: number;
   sunElevation: number;
-  phase: number;
 }
 
-export interface ForecastGrid {
-  data: GridPoint[] | null;
-  windLevels: WindLevelGrid[];
-  lats: number[];
-  lons: number[];
+/** The weather the scene draws: a 3D volume when there is one, and the surface fields for heatmaps. */
+export interface SceneData {
+  volume: Volume | null;
+  surface: SurfaceFields | null;
 }
 
 /** Everything a layer needs to build itself; assembled fresh for each rebuild. */
@@ -62,9 +51,12 @@ export interface LayerContext {
   viewer: CesiumViewer;
   center: { lon: number; lat: number };
   toggles: LayerToggles;
-  live: LiveWeather;
-  forecast: ForecastGrid;
+  data: SceneData;
+  point: PointWeather | null;
   heatmapIntensity: number;
+  /** Vertical exaggeration applied to terrain; layers multiply heights by it. */
+  exaggeration: number;
+  sliceAxis: SliceAxis;
   showLightning: boolean;
   showRainbow: boolean;
 }

@@ -130,28 +130,57 @@ Done 2026-11-15 (Sonnet). Notes:
 
 Needs: S2, S3. Unblocks: O3.
 
-- [ ] Scene scale. For GFS/IFS direct, a ±0.45° box holds about four cells, so use a regional view
+- [x] Scene scale. For GFS/IFS direct, a ±0.45° box holds about four cells, so use a regional view
       (300–1000 km). For WRF, frame the camera to the domain bounds. Lift the
       `maximumZoomDistance = 10000` cap and add vertical exaggeration (10–20× is typical).
-- [ ] Request data by bbox. The 3D fetch at [index.tsx:235](frontend/src/routes/index.tsx:235) sends
+- [x] Request data by bbox. The 3D fetch at [index.tsx:235](frontend/src/routes/index.tsx:235) sends
       no bbox or zoom, which is why it gets the 8° grid.
-- [ ] Replace the random clouds (`buildClouds3D`) with stacked layers: one translucent textured
+- [x] Replace the random clouds (`buildClouds3D`) with stacked layers: one translucent textured
       rectangle per height level, alpha from cloud water. O3 upgrades this to a real volume later.
-- [ ] Rain: draw columns below cloud base from the rain field, instead of streaks scattered at
+- [x] Rain: draw columns below cloud base from the rain field, instead of streaks scattered at
       random around the pin.
-- [ ] Wind: use all levels at their real heights. Four levels are already sent and three are ignored.
+- [x] Wind: use all levels at their real heights. Four levels are already sent and three are ignored.
       Also `bilinearInterp(...) || u` replaces a true 0 m/s with the fallback. The arrows are 256
       Cesium entities with two `CallbackProperty`s each; move to a single primitive or particle layer.
-- [ ] Heatmaps: render the gridded field to a texture with a proper colormap, replacing the radial
+- [x] Heatmaps: render the gridded field to a texture with a proper colormap, replacing the radial
       blobs with value badges per point. Add a colour legend with units.
-- [ ] Add a vertical cross-section or slice plane.
-- [ ] Remove invented defaults (68% cloud, 12.4 km visibility, 15% lightning) shown before data
+- [x] Add a vertical cross-section or slice plane.
+- [x] Remove invented defaults (68% cloud, 12.4 km visibility, 15% lightning) shown before data
       arrives. Label or remove the lightning and rainbow effects, which are illustrative.
-- [ ] 2D map ([WeatherMap2D.tsx](frontend/src/components/WeatherMap2D.tsx)): props for `forecastData`,
+- [x] 2D map ([WeatherMap2D.tsx](frontend/src/components/WeatherMap2D.tsx)): props for `forecastData`,
       `layer`, and `windLevel` are declared and ignored. Implement a scalar overlay, or drop the props.
 
 Done when: every weather element in the 3D view comes from the volume endpoint and changes with the
 timeline, with nothing random on screen.
+
+Done 2026-11-15 (Sonnet). Notes:
+
+- Imagery stays Sentinel-2 cloudless (EOX) and terrain is the ArcGIS provider. The Ion-hosted OSM
+  buildings (and the Ion token use) are removed. Cesium still draws its own "Cesium ion" logo credit.
+- Scene: the camera now ranges 1 km to 1500 km (default 400 km, log-scale zoom slider), with a
+  vertical exaggeration slider (default ×8, 1–20) applied to terrain and to every layer's heights. The
+  3D view fetches an 8° box around the pin, aligned to 2°, from `/volume/gfs`. Fog is off.
+- Layers (all in `components/globe/layers/`), each from the volume only: clouds are one translucent
+  sheet per level (opacity from cloud water + ice and cloud fraction); rain is one column per grid
+  point from the highest rainy level to the model terrain; wind is one polyline primitive with arrows at
+  0.5, 1.5, 3, 5.5, 9 and 12 km; slice is a vertical curtain through the pin (west–east or south–north).
+  Heatmaps are coloured textures of the surface field (volume, or the bbox grid response for IFS and
+  hours without a volume) with ramps in `lib/colormap.ts`, shared with the legend, which now has
+  units. The wind legend was mislabelled km/h; it is m/s.
+- Where there is no volume (IFS, an hour without one, or outside `NIMBUS_VOLUME_BBOX`) a notice says
+  so and only the surface heatmap is drawn.
+- Removed: random clouds, rain streaks, the 68% / 12.4 km / 15% defaults, the nearest-grid fallback and
+  the radial-blob heatmaps. The tooltip shows "--" for values the forecast lacks. Bolts and rainbow
+  are kept but labelled as illustrations.
+- `WeatherMap2D` lost its unused props. The wind legend and ramps no longer disagree with the data.
+- Checked on real data: the layer builders against a cached volume (arrow heights, slice cells around the
+  cloudiest column, ramps), and in the browser: volume fetch, cloud sheets, wind arrows, legend, slice
+  toggle. Not checked: a rainy scene (the test hour was dry, so rain columns drew nothing) and a
+  phone. There is no frontend test runner (vitest could not be installed offline), so the layer maths
+  has no committed tests; S9 should add vitest.
+- Open: volume files exist only for hours with a `gfsvol_*` file, so the scene needs the full
+  `download_gfs.py` run for a timeline longer than one step.
+
 
 ## S5: security fixes before the first deploy
 

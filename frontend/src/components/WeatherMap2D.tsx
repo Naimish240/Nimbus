@@ -1,18 +1,11 @@
 import { useEffect, useRef } from "react";
 import type * as Leaflet from "leaflet";
-import type { GridPoint } from "@/lib/api-types";
 
 export type LatLon = { lat: number; lon: number };
-export type WeatherLayer = "temperature" | "clouds" | "humidity" | "precipitation" | "wind";
 
 type Props = {
   center: LatLon;
-  hour?: number;
-  forecastData?: GridPoint[] | null;
   selectedProfile?: LatLon | null;
-  windLevel?: number;
-  onWindLevelChange?: (level: number) => void;
-  layer?: WeatherLayer;
   onDropPoint: (point: LatLon) => void;
   onMapClick: (point: LatLon) => void;
   registerResolver?: (resolve: ((x: number, y: number) => LatLon) | null) => void;

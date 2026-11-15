@@ -7,21 +7,11 @@ const TERRAIN_URL =
   import.meta.env["VITE_TERRAIN_URL"] ||
   "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer";
 
-export const MIN_ZOOM_M = 300;
-export const MAX_ZOOM_M = 10000;
-
-async function addOSMBuildings(viewer: CesiumViewer, Cesium: Cesium) {
-  try {
-    Cesium.Ion.defaultAccessToken = import.meta.env["VITE_CESIUM_ION_TOKEN"] || "";
-    const b = await Cesium.createOsmBuildingsAsync();
-    b.style = new Cesium.Cesium3DTileStyle({
-      color: "color('#f8fafc', 0.95)",
-    });
-    if (!viewer.isDestroyed?.()) viewer.scene.primitives.add(b);
-  } catch (e) {
-    console.error("OSM Buildings load error:", e);
-  }
-}
+/** Camera range limits: from close to the pin out to a view of the whole 8-degree data box. */
+/** Starting view: 400 km out, tilted, which frames the whole 8-degree data box. */
+export const DEFAULT_CAMERA = { headingDeg: 20, pitchDeg: -35, range: 400_000 };
+export const MIN_ZOOM_M = 1_000;
+export const MAX_ZOOM_M = 1_500_000;
 
 /** Create the viewer with the satellite base layer, lighting, roads overlay, terrain and buildings. */
 export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: boolean) {
@@ -62,8 +52,7 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
   viewer.scene.skyAtmosphere.hueShift = -0.08;
   viewer.scene.skyAtmosphere.saturationShift = -0.25;
   viewer.scene.skyAtmosphere.brightnessShift = -0.18;
-  viewer.scene.fog.enabled = true;
-  viewer.scene.fog.density = 0.0002;
+  viewer.scene.fog.enabled = false; // regional scale: fog would hide the far side of the data box
   viewer.resolutionScale = Math.max(1.0, window.devicePixelRatio || 1);
 
   // Transparent Roads & Highway Overlay Layer (ArcGIS World Transportation)
@@ -91,16 +80,13 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
   ctrl.maximumZoomDistance = MAX_ZOOM_M;
   ctrl.inertiaSpin = 0.82;
   ctrl.inertiaZoom = 0.75;
-
-  // Terrain & OSM Buildings
-  C.Ion.defaultAccessToken = import.meta.env["VITE_CESIUM_ION_TOKEN"] || "";
+  // Terrain
   viewer.scene.globe.depthTestAgainstTerrain = false;
   C.ArcGISTiledElevationTerrainProvider.fromUrl(TERRAIN_URL)
     .then((t: CesiumEntity) => {
       if (!viewer.isDestroyed?.()) viewer.scene.terrainProvider = t;
     })
     .catch((e: unknown) => console.error("ArcGIS Terrain error:", e));
-  void addOSMBuildings(viewer, C).catch(() => {});
 
   return { viewer, setRoadsVisible };
 }

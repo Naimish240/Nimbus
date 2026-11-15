@@ -1,5 +1,6 @@
 import { queryOptions, keepPreviousData } from "@tanstack/react-query";
 import { getApiBaseUrl } from "@/lib/config";
+import { decodeVolumeGzip, type Volume } from "@/lib/volume";
 import type {
   ForecastModel,
   GridResponse,
@@ -68,15 +69,55 @@ export const profileQuery = (model: ForecastModel, point: LatLon, time: string) 
     placeholderData: keepPreviousData,
   });
 
-export const gridQuery = (model: ForecastModel, time: string) =>
+export type Bbox = [number, number, number, number]; // west, south, east, north
+
+/** Surface grid for a box (0.25 deg points). Omit the box for the coarse global overview. */
+export const gridQuery = (model: ForecastModel, time: string, bbox?: Bbox) =>
   queryOptions({
-    queryKey: ["grid", model, time] as const,
-    queryFn: ({ signal }) =>
-      getJson<GridResponse>(
-        `/forecasts/${model}/global?target_time=${encodeURIComponent(time)}`,
+    queryKey: ["grid", model, time, bbox ?? null] as const,
+    queryFn: ({ signal }) => {
+      const box = bbox
+        ? `&min_lon=${bbox[0]}&min_lat=${bbox[1]}&max_lon=${bbox[2]}&max_lat=${bbox[3]}&zoom=8`
+        : "";
+      return getJson<GridResponse>(
+        `/forecasts/${model}/global?target_time=${encodeURIComponent(time)}${box}`,
         signal,
-      ),
+      );
+    },
     staleTime: 10 * MINUTE,
+    retry,
+    placeholderData: keepPreviousData,
+  });
+
+/** A decoded 3D volume (see backend/volume/FORMAT.md) for a box and valid time. */
+export const volumeQuery = (source: ForecastModel, time: string, bbox: Bbox) =>
+  queryOptions({
+    queryKey: ["volume", source, time, bbox] as const,
+    queryFn: async ({ signal }): Promise<Volume> => {
+      let res: Response;
+      try {
+        res = await fetch(
+          `${getApiBaseUrl()}/volume/${source}?time=${encodeURIComponent(time)}&bbox=${bbox.join(",")}`,
+          { signal },
+        );
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") throw e;
+        throw new ApiError(`Cannot reach the Nimbus server at ${getApiBaseUrl()}`, 0);
+      }
+      if (!res.ok) {
+        let detail = `${res.status} ${res.statusText}`;
+        try {
+          const body = (await res.json()) as { detail?: unknown };
+          if (typeof body.detail === "string") detail = body.detail;
+        } catch {
+          /* keep the status line */
+        }
+        throw new ApiError(detail, res.status);
+      }
+      return decodeVolumeGzip(await res.arrayBuffer());
+    },
+    staleTime: 30 * MINUTE,
+    gcTime: 10 * MINUTE,
     retry,
     placeholderData: keepPreviousData,
   });

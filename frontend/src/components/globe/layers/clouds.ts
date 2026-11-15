@@ -1,121 +1,87 @@
+import { cellsToCanvas, field3 } from "@/components/globe/volume-math";
 import type {
+  CesiumEntity,
+  CesiumViewer,
   GlobeLayer,
   LayerContext,
-  CesiumViewer,
-  CesiumEntity,
 } from "@/components/globe/types";
+import type { Volume } from "@/lib/volume";
 
-// ── Build Cloud Canopy Canvas ─────────────────────────────────────────────────
-function buildCloudCanopyCanvas(cloudCoverPct: number) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 1024;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-
-  ctx.clearRect(0, 0, 1024, 1024);
-  const fraction = Math.max(0, Math.min(1, cloudCoverPct / 100));
-  if (fraction < 0.03) return canvas;
-  const cloudAlpha = fraction * 0.85;
-
-  const count = Math.round(fraction * 100);
-
-  for (let i = 0; i < count; i++) {
-    const x = Math.random() * 1024;
-    const y = Math.random() * 1024;
-    const rx = 140 + Math.random() * 240;
-    const ry = 90 + Math.random() * 150;
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(Math.random() * Math.PI);
-    ctx.scale(1, ry / rx);
-
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-    g.addColorStop(0, `rgba(255, 255, 255, ${0.8 * cloudAlpha})`);
-    g.addColorStop(0.35, `rgba(240, 245, 250, ${0.5 * cloudAlpha})`);
-    g.addColorStop(0.75, `rgba(215, 225, 235, ${0.18 * cloudAlpha})`);
-    g.addColorStop(1, "rgba(215, 225, 235, 0)");
-
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  return canvas;
+/** Opacity of a cloud cell from its condensate (g/kg) and cloud fraction. */
+export function cloudAlpha(condensate: number, fraction: number): number {
+  const fromWater = 1 - Math.exp(-condensate * 3);
+  return Math.min(0.88, Math.max(fromWater, fraction * 0.5));
 }
 
+/** One RGBA cell grid per level: white cloud, bluer where it is mostly ice. Null for clear levels. */
+export function cloudLevelCells(v: Volume): (Uint8ClampedArray | null)[] {
+  const water = field3(v, "cloud_water");
+  const ice = field3(v, "cloud_ice");
+  const frac = field3(v, "cloud_fraction");
+  if (!water && !ice) return [];
+  const per = v.nx * v.ny;
+  const out: (Uint8ClampedArray | null)[] = [];
+  for (let k = 0; k < v.nz; k++) {
+    const cells = new Uint8ClampedArray(per * 4);
+    let any = false;
+    for (let i = 0; i < per; i++) {
+      const q = (water?.[k * per + i] || 0) + (ice?.[k * per + i] || 0);
+      const a = cloudAlpha(q, frac?.[k * per + i] || 0);
+      if (a < 0.03) continue;
+      any = true;
+      const iceShare = q > 0 ? (ice?.[k * per + i] || 0) / q : 0;
+      cells.set([255 - 30 * iceShare, 255 - 12 * iceShare, 255, Math.round(a * 255)], i * 4);
+    }
+    out.push(any ? cells : null);
+  }
+  return out;
+}
+
+/** Clouds as one translucent textured sheet per height level, opacity from the cloud water and ice
+ *  in the volume. */
 export function createCloudsLayer(): GlobeLayer {
-  let collection: CesiumEntity = null;
-  let canopy: CesiumEntity = null;
+  let primitives: CesiumEntity[] = [];
 
   const remove = (viewer: CesiumViewer) => {
-    if (collection) {
+    for (const p of primitives) {
       try {
-        viewer.scene.primitives.remove(collection);
+        viewer.scene.primitives.remove(p);
       } catch {
         /* viewer already torn down */
       }
-      collection = null;
     }
-    if (canopy) {
-      try {
-        viewer.imageryLayers.remove(canopy, true);
-      } catch {
-        /* viewer already torn down */
-      }
-      canopy = null;
-    }
+    primitives = [];
   };
 
   const build = (ctx: LayerContext) => {
-    const { C, viewer, center, live } = ctx;
+    const { C, viewer, data, exaggeration } = ctx;
     remove(viewer);
-    if (!ctx.toggles.clouds) return;
-
-    const cloudCoverPct = live.clouds ?? 0;
-    const fraction = Math.max(0, Math.min(1, cloudCoverPct / 100));
-
-    if (fraction >= 0.03) {
-      const canopyCanvas = buildCloudCanopyCanvas(cloudCoverPct);
-      const radiusDeg = 0.45;
-      const provider = new C.SingleTileImageryProvider({
-        url: canopyCanvas.toDataURL("image/png"),
-        rectangle: C.Rectangle.fromDegrees(
-          center.lon - radiusDeg,
-          center.lat - radiusDeg,
-          center.lon + radiusDeg,
-          center.lat + radiusDeg,
-        ),
+    const v = data.volume;
+    if (!ctx.toggles.clouds || !v) return;
+    const [w, s, e, n] = v.header.grid.bbox;
+    const rectangle = C.Rectangle.fromDegrees(w, s, e, n);
+    const levels = cloudLevelCells(v);
+    levels.forEach((cells, k) => {
+      if (!cells) return;
+      const canvas = cellsToCanvas(v.nx, v.ny, cells);
+      const primitive = new C.Primitive({
+        geometryInstances: new C.GeometryInstance({
+          geometry: new C.RectangleGeometry({
+            rectangle,
+            height: v.header.levels_m[k]! * exaggeration,
+            vertexFormat: C.EllipsoidSurfaceAppearance.VERTEX_FORMAT,
+          }),
+        }),
+        appearance: new C.EllipsoidSurfaceAppearance({
+          aboveGround: false,
+          translucent: true,
+          material: C.Material.fromType("Image", { image: canvas }),
+        }),
+        asynchronous: false,
       });
-      canopy = viewer.imageryLayers.addImageryProvider(provider);
-      canopy.alpha = Math.min(0.7, fraction * 0.75);
-    }
-
-    collection = new C.CloudCollection();
-    const count = Math.round(fraction * 45);
-    if (count === 0) {
-      viewer.scene.primitives.add(collection);
-      return;
-    }
-    for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
-      const dist = 0.05 + Math.random() * 0.32;
-      collection.add({
-        position: C.Cartesian3.fromDegrees(
-          center.lon + Math.cos(angle) * dist,
-          center.lat + Math.sin(angle) * dist,
-          900 + (i % 3) * 350 + Math.random() * 300,
-        ),
-        scale: new C.Cartesian2(4200 + Math.random() * 3800, 2400 + Math.random() * 2000),
-        maximumSize: new C.Cartesian3(9000, 5000, 2200),
-        slice: -1.0,
-        brightness: 0.88 + Math.random() * 0.1,
-      });
-    }
-    viewer.scene.primitives.add(collection);
+      viewer.scene.primitives.add(primitive);
+      primitives.push(primitive);
+    });
   };
 
   return { build, update: build, dispose: remove };

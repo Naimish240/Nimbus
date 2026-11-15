@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { Sparkles, Thermometer, X } from "lucide-react";
-import type { TooltipData } from "@/components/globe/tooltip-data";
+import { fmt, type TooltipData } from "@/components/globe/tooltip-data";
 
 export type GlobeTooltipHandle = {
   /** Move the tooltip to a screen position without re-rendering (called every animation frame). */
@@ -100,30 +100,30 @@ export const GlobeTooltip = forwardRef<
                 <div className="grid grid-cols-2 gap-x-2.5 gap-y-1 font-mono text-[10.5px]">
                   <div className="flex justify-between items-center text-slate-300">
                     <span>🌡️ Temp</span>
-                    <span className="font-bold text-amber-300">{data.temp}°C</span>
+                    <span className="font-bold text-amber-300">{fmt(data.temp, "°C")}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-300">
                     <span>☁️ Clouds</span>
-                    <span className="font-bold text-slate-100">{data.clouds}%</span>
+                    <span className="font-bold text-slate-100">{fmt(data.clouds, "%")}</span>
                   </div>
 
                   <div className="flex justify-between items-center text-slate-300">
                     <span>💧 Humid</span>
-                    <span className="font-bold text-cyan-300">{data.humidity}%</span>
+                    <span className="font-bold text-cyan-300">{fmt(data.humidity, "%")}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-300">
                     <span>👁️ Vis</span>
-                    <span className="font-bold text-slate-100">{data.vis ?? "--"}km</span>
+                    <span className="font-bold text-slate-100">{fmt(data.vis, "km")}</span>
                   </div>
 
                   <div className="flex justify-between items-center text-slate-300">
                     <span>🌧️ Rain</span>
-                    <span className="font-bold text-blue-400">{data.rain}mm</span>
+                    <span className="font-bold text-blue-400">{fmt(data.rain, "mm")}</span>
                   </div>
                   <div className="flex justify-between items-center text-slate-300">
                     <span>💨 Wind</span>
                     <span className="font-bold text-emerald-400">
-                      {data.windSpd}k {data.windDir}
+                      {data.windSpd === null ? "--" : `${data.windSpd}k ${data.windDir}`}
                     </span>
                   </div>
                 </div>
@@ -166,7 +166,10 @@ export const GlobeTooltip = forwardRef<
                   </div>
                 </div>
 
-                {/* 3D Mockup Preview Buttons */}
+                {/* Illustrative effects: labelled so they are not mistaken for forecast data */}
+                <p className="mt-2 font-mono text-[9px] leading-tight text-white/45">
+                  Bolts and rainbow are illustrations, not forecast data.
+                </p>
                 <div className="mt-2 pt-1.5 border-t border-white/10 flex gap-1.5">
                   <button
                     type="button"

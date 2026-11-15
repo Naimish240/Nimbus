@@ -4,7 +4,7 @@ import { DataStamp } from "@/components/home/DataStamp";
 import { LayerButtons } from "@/components/home/LayerButtons";
 import { MapLegend } from "@/components/home/MapLegend";
 import { StepSlider } from "@/components/home/StepSlider";
-import type { LayerToggles } from "@/components/globe/types";
+import type { LayerToggles, SliceAxis } from "@/components/globe/types";
 import type { ForecastModel } from "@/lib/api-types";
 import { stepLabel } from "@/lib/time";
 import {
@@ -33,9 +33,14 @@ export function LayerSheet({
   altitude,
   azimuth,
   tilt,
+  exaggeration,
   onAltitude,
   onAzimuth,
   onTilt,
+  onExaggeration,
+  sliceAxis,
+  onSliceAxis,
+  hasVolume,
   layerToggles,
   heatmapIntensity,
   onToggleLayer,
@@ -57,9 +62,14 @@ export function LayerSheet({
   altitude: number;
   azimuth: number;
   tilt: number;
+  exaggeration: number;
   onAltitude: (meters: number) => void;
   onAzimuth: (degrees: number) => void;
   onTilt: (degrees: number) => void;
+  onExaggeration: (factor: number) => void;
+  sliceAxis: SliceAxis;
+  onSliceAxis: (axis: SliceAxis) => void;
+  hasVolume: boolean;
   layerToggles: LayerToggles;
   heatmapIntensity: number;
   onToggleLayer: (key: keyof LayerToggles) => void;
@@ -160,6 +170,8 @@ export function LayerSheet({
               {/* PAGE 1: Camera Controls */}
               <div className="w-full flex-shrink-0 p-5">
                 <CameraControls
+                  exaggeration={exaggeration}
+                  onExaggeration={onExaggeration}
                   altitude={altitude}
                   azimuth={azimuth}
                   tilt={tilt}
@@ -175,6 +187,8 @@ export function LayerSheet({
                 className="w-full flex-shrink-0 p-3 sm:p-5 flex flex-col justify-center gap-2.5 sm:gap-3 overflow-hidden"
               >
                 <LayerButtons
+                  sliceAxis={sliceAxis}
+                  onSliceAxis={onSliceAxis}
                   layerToggles={layerToggles}
                   heatmapIntensity={heatmapIntensity}
                   onToggle={onToggleLayer}
@@ -197,7 +211,7 @@ export function LayerSheet({
       </div>
 
       {/* Bottom Dynamic Weather Ramps Legend with Explicit Values & Color Ranges */}
-      <MapLegend layerToggles={layerToggles} />
+      <MapLegend layerToggles={layerToggles} hasVolume={hasVolume} />
     </section>
   );
 }

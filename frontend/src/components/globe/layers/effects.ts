@@ -5,8 +5,9 @@ import type {
   CesiumEntity,
 } from "@/components/globe/types";
 
-// Lightning bolts and the rainbow arc are illustrations driven by the point's PoD scores,
-// not model fields: they do not come from gridded data.
+// ILLUSTRATIVE ONLY. The bolts and the rainbow arc are drawn when the point's lightning or rainbow
+// score is high (or the user asks for them); they are not model fields and their positions are
+// not forecasts. The tooltip labels them as such.
 
 export function createLightningLayer(): GlobeLayer {
   let entities: CesiumEntity[] = [];
@@ -29,6 +30,9 @@ export function createLightningLayer(): GlobeLayer {
     if (!ctx.showLightning) return;
 
     const center = ctx.center;
+    const ground =
+      (viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(center.lon, center.lat)) ?? 0) *
+      ctx.exaggeration;
     const count = 10;
 
     for (let i = 0; i < count; i++) {
@@ -38,14 +42,14 @@ export function createLightningLayer(): GlobeLayer {
       const startLat = center.lat + Math.sin(angle) * r;
 
       const positions: number[] = [];
-      let curAlt = 2600 + Math.random() * 2200;
+      let curAlt = ground + 2600 + Math.random() * 2200;
       let curLat = startLat;
       let curLon = startLon;
       positions.push(curLon, curLat, curAlt);
 
-      while (curAlt > 0) {
+      while (curAlt > ground) {
         curAlt -= 250 + Math.random() * 350;
-        if (curAlt < 0) curAlt = 0;
+        if (curAlt < ground) curAlt = ground;
         curLat += (Math.random() - 0.5) * 0.02;
         curLon += (Math.random() - 0.5) * 0.02;
         positions.push(curLon, curLat, curAlt);
@@ -98,8 +102,9 @@ export function createRainbowLayer(): GlobeLayer {
     if (!ctx.showRainbow) return;
 
     const center = ctx.center;
-    const antisolarAz = ctx.live.antisolarAzimuth ?? 270;
-    const sunElev = Math.max(0.1, Math.min(42.0, ctx.live.sunElevation ?? 15));
+    if (!ctx.point) return;
+    const antisolarAz = ctx.point.antisolarAzimuth;
+    const sunElev = Math.max(0.1, Math.min(42.0, ctx.point.sunElevation));
 
     // Rainbow distance & physical geometry
     const R = 2200; // meters from observer
@@ -117,7 +122,7 @@ export function createRainbowLayer(): GlobeLayer {
     ];
 
     const centerCarto = C.Cartographic.fromDegrees(center.lon, center.lat);
-    const groundH = viewer.scene.globe.getHeight(centerCarto) ?? 0;
+    const groundH = (viewer.scene.globe.getHeight(centerCarto) ?? 0) * ctx.exaggeration;
 
     for (const band of BANDS) {
       const positions: number[] = [];

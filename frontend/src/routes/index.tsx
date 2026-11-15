@@ -5,12 +5,16 @@ import { toast } from "sonner";
 import { AppHeader } from "@/components/home/AppHeader";
 import { HowToPanel } from "@/components/home/HowToPanel";
 import { LayerSheet, type SheetPage } from "@/components/home/LayerSheet";
+import { SceneNotice } from "@/components/home/SceneNotice";
 import { PinnedProfilePanel, type PinTab } from "@/components/home/PinnedProfilePanel";
 import { SettingsModal } from "@/components/SettingsModal";
 import type { LayerToggles, WeatherFeature, WeatherGlobeHandle } from "@/components/WeatherGlobe";
 import { useTimeline } from "@/hooks/use-timeline";
-import { gridQuery, profileQuery } from "@/lib/api";
+import { gridQuery, profileQuery, volumeQuery } from "@/lib/api";
 import type { ForecastModel, LatLon } from "@/lib/api-types";
+import { boxAround, surfaceFromGrid, surfaceFromVolume } from "@/lib/fields";
+import { DEFAULT_CAMERA } from "@/components/globe/scene";
+import type { SliceAxis } from "@/components/globe/types";
 import { formatClock, formatDay } from "@/lib/time";
 import { startAppWalkthrough } from "@/lib/walkthrough";
 
@@ -85,14 +89,16 @@ function AtmosphericFinder() {
     temp: false,
     humidity: false,
     wind: true,
-    visibility: true,
+    slice: false,
     roads: false,
   });
   const [heatmapIntensity, setHeatmapIntensity] = useState(0.6);
 
-  const [altitude, setAltitude] = useState(6200);
-  const [azimuth, setAzimuth] = useState(20);
-  const [tilt, setTilt] = useState(-25);
+  const [altitude, setAltitude] = useState(DEFAULT_CAMERA.range);
+  const [azimuth, setAzimuth] = useState(DEFAULT_CAMERA.headingDeg);
+  const [tilt, setTilt] = useState(DEFAULT_CAMERA.pitchDeg);
+  const [exaggeration, setExaggeration] = useState(8);
+  const [sliceAxis, setSliceAxis] = useState<SliceAxis>("we");
   const [view, setView] = useState<"2d" | "3d">("2d");
   const [bottomPage, setBottomPage] = useState<SheetPage>(0);
 
@@ -138,12 +144,41 @@ function AtmosphericFinder() {
     ...profileQuery(forecastModel, activeCoord, targetISO),
     enabled: ready,
   });
-  const gridQ = useQuery({
-    ...gridQuery(forecastModel, targetISO),
-    enabled: ready && view === "3d",
-  });
   const profile = profileQ.data;
-  const grid = gridQ.data;
+
+  // 3D data: the volume (GFS, inside the area with 3D data) for clouds, rain, wind and slices.
+  // Surface heatmaps come from the volume too, or from a surface grid where there is no volume.
+  const box = useMemo(
+    () => boxAround(activeCoord.lat, activeCoord.lon),
+    [activeCoord.lat, activeCoord.lon],
+  );
+  const wantVolume = ready && view === "3d" && forecastModel === "gfs";
+  const hasVolumeHour = timeline.volumeTimes.has(targetISO);
+  const volumeQ = useQuery({
+    ...volumeQuery(forecastModel, targetISO, box),
+    enabled: wantVolume && hasVolumeHour,
+  });
+  const volume = wantVolume && hasVolumeHour ? (volumeQ.data ?? null) : null;
+  const gridQ = useQuery({
+    ...gridQuery(forecastModel, targetISO, box),
+    enabled: ready && view === "3d" && !volume && !volumeQ.isPending,
+  });
+  const surface = useMemo(() => {
+    if (volume) return surfaceFromVolume(volume);
+    return gridQ.data ? surfaceFromGrid(gridQ.data) : null;
+  }, [volume, gridQ.data]);
+  const sceneData = useMemo(() => ({ volume, surface }), [volume, surface]);
+
+  const sceneNotice =
+    view !== "3d"
+      ? null
+      : forecastModel !== "gfs"
+        ? "3D cloud, rain and wind layers need GFS. Showing surface fields only."
+        : !hasVolumeHour
+          ? "No 3D data for this hour. Showing surface fields only."
+          : volumeQ.error
+            ? `${volumeQ.error.message}. Showing surface fields only.`
+            : null;
 
   // Fetch the next steps ahead of the playhead so playback does not stall on every frame.
   useEffect(() => {
@@ -153,13 +188,25 @@ function AtmosphericFinder() {
       if (!t) break;
       const iso = t.toISOString();
       void queryClient.prefetchQuery(profileQuery(forecastModel, activeCoord, iso));
-      if (view === "3d") void queryClient.prefetchQuery(gridQuery(forecastModel, iso));
+      if (wantVolume && timeline.volumeTimes.has(iso)) {
+        void queryClient.prefetchQuery(volumeQuery(forecastModel, iso, box));
+      }
     }
-  }, [queryClient, ready, timeline.times, safeIndex, forecastModel, activeCoord, view]);
+  }, [
+    queryClient,
+    ready,
+    timeline.times,
+    timeline.volumeTimes,
+    safeIndex,
+    forecastModel,
+    activeCoord,
+    wantVolume,
+    box,
+  ]);
 
   useErrorToast("times-error", "Forecast times unavailable", timeline.error);
   useErrorToast("profile-error", "Point forecast unavailable", profileQ.error);
-  useErrorToast("grid-error", "Forecast grid unavailable", view === "3d" ? gridQ.error : null);
+  useErrorToast("grid-error", "Surface forecast unavailable", view === "3d" ? gridQ.error : null);
 
   // ── Tour ─────────────────────────────────────────────────────────────────
   const handleRunTour = useCallback(() => {
@@ -218,7 +265,7 @@ function AtmosphericFinder() {
 
   const timeText = useMemo(() => formatClock(currentTime), [currentTime]);
   const dateText = useMemo(() => formatDay(currentTime), [currentTime]);
-  const dataError = gridQ.error ?? profileQ.error;
+  const dataError = volumeQ.error ?? gridQ.error ?? profileQ.error;
 
   return (
     <main className="relative h-[100dvh] w-screen overflow-hidden bg-background font-sans text-foreground select-none">
@@ -241,17 +288,14 @@ function AtmosphericFinder() {
         ) : (
           <WeatherGlobe
             ref={globeRef}
-            hour={hour}
             currentTime={currentTime}
             pointWeather={profile}
-            visibility={layerToggles.visibility}
             layerToggles={layerToggles}
             heatmapIntensity={heatmapIntensity}
+            exaggeration={exaggeration}
+            sliceAxis={sliceAxis}
             entry={location}
-            forecastData={grid?.data ?? null}
-            windLevels={grid?.wind_levels ?? []}
-            gridLats={grid?.lats ?? []}
-            gridLons={grid?.lons ?? []}
+            data={sceneData}
             onFeature={setFeature}
             onLocation={setLocation}
             onOpenSounding={() => setSelectedProfile({ lat: location.lat, lon: location.lon })}
@@ -272,6 +316,8 @@ function AtmosphericFinder() {
         onReturnTo2D={() => setView("2d")}
         onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      <SceneNotice message={sceneNotice} />
 
       {view === "2d" && !selectedProfile && <HowToPanel onRunTour={handleRunTour} />}
 
@@ -311,9 +357,14 @@ function AtmosphericFinder() {
           timeText={timeText}
           dateText={dateText}
           onIndexChange={setIndex}
-          initTime={grid?.init_time ?? profile?.init_time}
-          validTime={grid?.valid_time ?? profile?.valid_time}
+          initTime={volume?.header.init_time ?? gridQ.data?.init_time ?? profile?.init_time}
+          validTime={volume?.header.valid_time ?? gridQ.data?.valid_time ?? profile?.valid_time}
           dataError={dataError}
+          exaggeration={exaggeration}
+          onExaggeration={(v) => setExaggeration(v)}
+          sliceAxis={sliceAxis}
+          onSliceAxis={setSliceAxis}
+          hasVolume={volume !== null}
           altitude={altitude}
           azimuth={azimuth}
           tilt={tilt}

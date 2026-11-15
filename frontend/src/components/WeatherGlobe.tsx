@@ -1,41 +1,37 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { loadCesium } from "@/lib/cesium-loader";
-import type { GridPoint, ProfileResponse, WindLevelGrid } from "@/lib/api-types";
+import type { ProfileResponse } from "@/lib/api-types";
 import { GlobeTooltip, type GlobeTooltipHandle } from "@/components/globe/GlobeTooltip";
 import { createLayers } from "@/components/globe/layers";
-import { createViewer, MAX_ZOOM_M, MIN_ZOOM_M } from "@/components/globe/scene";
-import {
-  sameTooltip,
-  tooltipFromGridPoint,
-  tooltipFromProfile,
-  type TooltipData,
-} from "@/components/globe/tooltip-data";
+import { createViewer, DEFAULT_CAMERA, MAX_ZOOM_M, MIN_ZOOM_M } from "@/components/globe/scene";
+import { tooltipFromProfile, type TooltipData } from "@/components/globe/tooltip-data";
 import {
   defaultLayerToggles,
   type CesiumViewer,
   type LayerContext,
   type LayerToggles,
-  type LiveWeather,
+  type PointWeather,
+  type SceneData,
+  type SliceAxis,
   type WeatherFeature,
 } from "@/components/globe/types";
 
 export type { LayerToggles, WeatherFeature };
 
 type Props = {
-  hour: number;
-  visibility: boolean;
   entry?: { lon: number; lat: number };
   layerToggles?: LayerToggles;
   heatmapIntensity?: number;
+  /** Vertical exaggeration of terrain and of every layer's heights. */
+  exaggeration?: number;
+  sliceAxis?: SliceAxis;
+  /** 3D volume and surface fields to draw; layers that need data that is missing draw nothing. */
+  data: SceneData;
+  pointWeather?: ProfileResponse | null | undefined;
+  currentTime?: Date;
   onFeature: (feature: WeatherFeature | null) => void;
   onLocation: (coordinates: { lon: number; lat: number }) => void;
   onCameraMove?: (altitude: number, azimuth: number, tilt: number) => void;
-  forecastData?: GridPoint[] | null;
-  windLevels?: WindLevelGrid[];
-  gridLats?: number[];
-  gridLons?: number[];
-  pointWeather?: ProfileResponse | null | undefined;
-  currentTime?: Date;
   onOpenSounding?: () => void;
 };
 
@@ -51,21 +47,30 @@ export type WeatherGlobeHandle = {
 
 const CENTER = { lon: 78.96, lat: 20.59 };
 
+function pointFromProfile(p: ProfileResponse | null | undefined): PointWeather | null {
+  if (!p?.pod) return null;
+  return {
+    thunder: false,
+    lightningPoD: p.pod.lightning?.pod ?? 0,
+    rainbowPoD: p.pod.rainbow?.pod ?? 0,
+    antisolarAzimuth: p.pod.rainbow?.antisolar_azimuth_deg ?? 270,
+    sunElevation: p.pod.rainbow?.sun_elevation_deg ?? 15,
+  };
+}
+
 const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe(
   {
-    hour,
     entry,
     layerToggles = defaultLayerToggles,
     heatmapIntensity = 0.6,
+    exaggeration = 8,
+    sliceAxis = "we",
+    data,
+    pointWeather,
+    currentTime,
     onFeature,
     onLocation,
     onCameraMove,
-    forecastData,
-    windLevels,
-    gridLats,
-    gridLons,
-    pointWeather,
-    currentTime,
     onOpenSounding,
   },
   ref,
@@ -92,76 +97,50 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     pointWeather ? tooltipFromProfile(pointWeather) : null,
   );
 
-  // Live atmospheric values the layers read when they build.
-  const lw = useRef<LiveWeather>({
-    lon: (entry ?? CENTER).lon,
-    lat: (entry ?? CENTER).lat,
-    alt: 6200,
-    azimuth: 20,
-    tilt: -25,
-    temp: pointWeather?.surface?.t2m ?? 18.5,
-    humidity: pointWeather?.surface?.rh ?? 65,
-    precip: pointWeather?.surface?.precip ?? 0.2,
-    clouds: pointWeather?.surface?.clouds ?? 68,
-    vis: pointWeather?.surface?.visibility_km ?? 12.4,
-    u10: pointWeather?.surface?.u10 ?? 5,
-    v10: pointWeather?.surface?.v10 ?? 4,
-    thunder: false,
-    lightningPoD: pointWeather?.pod?.lightning?.pod ?? 15,
-    rainbowPoD: pointWeather?.pod?.rainbow?.pod ?? 35,
-    antisolarAzimuth: pointWeather?.pod?.rainbow?.antisolar_azimuth_deg ?? 270,
-    sunElevation: pointWeather?.pod?.rainbow?.sun_elevation_deg ?? 15,
-    phase: 0,
-  });
-
+  const point = pointFromProfile(pointWeather);
   const lightningActive =
-    userLightning !== null
-      ? userLightning
-      : Boolean((tooltipData?.lightningPoD ?? 0) >= 40 || lw.current.thunder);
+    userLightning !== null ? userLightning : Boolean((point?.lightningPoD ?? 0) >= 40);
   const rainbowActive =
-    userRainbow !== null ? userRainbow : Boolean((tooltipData?.rainbowPoD ?? 0) >= 40);
+    userRainbow !== null ? userRainbow : Boolean((point?.rainbowPoD ?? 0) >= 40);
 
-  // Latest props for code that runs outside React's render (Cesium callbacks, animation frames).
+  // Latest props for code that runs outside React's render (Cesium callbacks).
   const latest = useRef({
     toggles: layerToggles,
-    forecast: {
-      data: forecastData ?? null,
-      windLevels: windLevels ?? [],
-      lats: gridLats ?? [],
-      lons: gridLons ?? [],
-    },
+    data,
+    point,
     heatmapIntensity,
+    exaggeration,
+    sliceAxis,
     showLightning: lightningActive,
     showRainbow: rainbowActive,
     onFeature,
     onLocation,
     onCameraMove,
-    pointWeather,
   });
   latest.current = {
     toggles: layerToggles,
-    forecast: {
-      data: forecastData ?? null,
-      windLevels: windLevels ?? [],
-      lats: gridLats ?? [],
-      lons: gridLons ?? [],
-    },
+    data,
+    point,
     heatmapIntensity,
+    exaggeration,
+    sliceAxis,
     showLightning: lightningActive,
     showRainbow: rainbowActive,
     onFeature,
     onLocation,
     onCameraMove,
-    pointWeather,
   };
 
-  const cameraState = useRef({ headingDeg: 20, pitchDeg: -25, range: 6200 });
+  const cameraState = useRef({ ...DEFAULT_CAMERA });
 
   const updateCameraLock = useCallback(() => {
     const viewer = viewerRef.current;
     const C = cesiumRef.current;
     if (!viewer || !C || viewer.isDestroyed?.()) return;
-    const target = C.Cartesian3.fromDegrees(entryRef.current.lon, entryRef.current.lat, 0);
+    const { lon, lat } = entryRef.current;
+    // Aim at the (exaggerated) ground under the pin, not at sea level.
+    const ground = viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(lon, lat)) ?? 0;
+    const target = C.Cartesian3.fromDegrees(lon, lat, ground * latest.current.exaggeration);
     const { headingDeg, pitchDeg, range } = cameraState.current;
     viewer.camera.lookAt(
       target,
@@ -181,9 +160,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       viewer,
       center: entryRef.current,
       toggles: l.toggles,
-      live: lw.current,
-      forecast: l.forecast,
+      data: l.data,
+      point: l.point,
       heatmapIntensity: l.heatmapIntensity,
+      exaggeration: l.exaggeration,
+      sliceAxis: l.sliceAxis,
       showLightning: l.showLightning,
       showRainbow: l.showRainbow,
     };
@@ -207,61 +188,21 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       updateCameraLock();
     },
     recenter: () => {
-      cameraState.current = { headingDeg: 20, pitchDeg: -25, range: 6200 };
+      cameraState.current = { ...DEFAULT_CAMERA };
       updateCameraLock();
     },
   }));
 
-  // Exact point profile -> live values and tooltip.
   useEffect(() => {
-    if (!pointWeather?.surface) return;
-    const s = pointWeather.surface;
-    const p = pointWeather.pod;
-    const live = lw.current;
-    live.precip = s.precip ?? 0;
-    live.temp = s.t2m ?? 0;
-    live.humidity = Math.round(s.rh ?? 0);
-    live.clouds = Math.round(s.clouds ?? 0);
-    live.vis = s.visibility_km ?? 12.4;
-    live.u10 = s.u10 ?? 0;
-    live.v10 = s.v10 ?? 0;
-    live.lightningPoD = p?.lightning?.pod ?? 0;
-    live.rainbowPoD = p?.rainbow?.pod ?? 0;
-    live.antisolarAzimuth = Math.round(p?.rainbow?.antisolar_azimuth_deg ?? live.antisolarAzimuth);
-    live.sunElevation = p?.rainbow?.sun_elevation_deg ?? live.sunElevation;
-    setTooltipData(tooltipFromProfile(pointWeather));
+    setTooltipData(pointWeather ? tooltipFromProfile(pointWeather) : null);
   }, [pointWeather]);
 
-  // Nearest grid point stands in for the profile until one has loaded.
+  // Vertical exaggeration applies to terrain through Cesium and to layers through their heights.
   useEffect(() => {
-    if (pointWeather?.surface || !forecastData || forecastData.length === 0) return;
-    let best: GridPoint | null = null;
-    let minD = Infinity;
-    for (const pt of forecastData) {
-      const d = Math.hypot(pt.lon - entryRef.current.lon, pt.lat - entryRef.current.lat);
-      if (d < minD) {
-        minD = d;
-        best = pt;
-      }
-    }
-    if (!best || minD >= 6.0) return;
-    const live = lw.current;
-    live.precip = best.precip;
-    live.temp = best.t2m;
-    live.humidity = Math.round(best.rh);
-    live.clouds = best.clouds;
-    live.vis = best.visibility_km;
-    live.u10 = best.u10;
-    live.v10 = best.v10;
-    live.thunder = best.thunder;
-    live.lightningPoD = best.pod_lightning;
-    live.rainbowPoD = best.pod_rainbow;
-    live.antisolarAzimuth = best.antisolar_azimuth;
-    live.sunElevation = best.sun_elevation;
-    const next = tooltipFromGridPoint(best);
-    setTooltipData((prev) => (sameTooltip(prev, next) ? prev : next));
-    buildLayers();
-  }, [forecastData, entry, pointWeather, buildLayers]);
+    const v = viewerRef.current;
+    if (v && !v.isDestroyed?.()) v.scene.verticalExaggeration = exaggeration;
+    updateCameraLock();
+  }, [exaggeration, updateCameraLock]);
 
   // Rebuild layers when anything they draw changes.
   useEffect(() => {
@@ -273,10 +214,9 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     userRainbow,
     userLightning,
     pointWeather,
-    forecastData,
-    windLevels,
-    gridLats,
-    gridLons,
+    data,
+    exaggeration,
+    sliceAxis,
   ]);
 
   useEffect(() => {
@@ -300,6 +240,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         );
         viewerRef.current = viewer;
         setRoadsVisibleRef.current = setRoadsVisible;
+        viewer.scene.verticalExaggeration = latest.current.exaggeration;
 
         const s = entryRef.current;
         markerRef.current = viewer.entities.add({
@@ -311,12 +252,6 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
             outlineColor: C.Color.fromCssColorString("#a3a3a3"),
             outlineWidth: 2,
             disableDepthTestDistance: Number.POSITIVE_INFINITY,
-          },
-          ellipse: {
-            semiMajorAxis: 350,
-            semiMinorAxis: 350,
-            material: C.Color.fromCssColorString("#ffffff").withAlpha(0.15),
-            heightReference: C.HeightReference.CLAMP_TO_GROUND,
           },
         });
 
@@ -335,7 +270,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
           const pt = C.Cartographic.fromCartesian(cart);
           const newLon = C.Math.toDegrees(pt.longitude);
           const newLat = C.Math.toDegrees(pt.latitude);
-          if (Math.hypot(newLon - entryRef.current.lon, newLat - entryRef.current.lat) < 0.01) {
+          // At regional scale one pixel is kilometres, so "same spot" is about 5 km.
+          if (Math.hypot(newLon - entryRef.current.lon, newLat - entryRef.current.lat) < 0.05) {
             setTooltipMinimized(false);
             return;
           }
@@ -350,24 +286,18 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         cesiumReadyRef.current = true;
         buildLayers();
 
-        // Frame loop: project the marker for the tooltip, track the camera, set fog.
-        let prev = performance.now();
+        // Frame loop: project the marker for the tooltip and track the camera.
         const animate = () => {
           if (disposed || viewer.isDestroyed?.()) return;
-          const now = performance.now();
-          const dt = Math.min((now - prev) / 1000, 0.05);
-          prev = now;
-          lw.current.phase += dt * 2.0;
-
-          const point = entryRef.current;
+          const here = entryRef.current;
           const canvasPos = C.SceneTransforms.worldToWindowCoordinates(
             viewer.scene,
-            C.Cartesian3.fromDegrees(point.lon, point.lat, 20),
+            C.Cartesian3.fromDegrees(here.lon, here.lat, 20),
           );
           if (canvasPos) tooltipRef.current?.setPosition(canvasPos.x, canvasPos.y, true);
           else tooltipRef.current?.setPosition(0, 0, false);
 
-          const target = C.Cartesian3.fromDegrees(point.lon, point.lat, 0);
+          const target = C.Cartesian3.fromDegrees(here.lon, here.lat, 0);
           cameraState.current.headingDeg = Math.round(
             (C.Math.toDegrees(viewer.camera.heading) + 360) % 360,
           );
@@ -375,11 +305,6 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
           cameraState.current.range = Math.round(
             C.Cartesian3.distance(target, viewer.camera.positionWC),
           );
-
-          viewer.scene.fog.density = latest.current.toggles.visibility
-            ? Math.min(0.0028, 0.00012 + 0.002 / Math.max(0.5, lw.current.vis))
-            : 0.00008;
-
           animFrame = requestAnimationFrame(animate);
         };
         animFrame = requestAnimationFrame(animate);
@@ -398,19 +323,16 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     };
   }, [layers, buildLayers, updateCameraLock]);
 
-  // Sun position and sky brightness follow the timeline.
+  // Sun position follows the timeline.
   useEffect(() => {
     const v = viewerRef.current;
     const C = cesiumRef.current;
     if (!v || !C || v.isDestroyed?.()) return;
-    const dateToUse = currentTime ?? new Date(Date.now() + hour * 3_600_000);
     v.clock.shouldAnimate = false;
-    v.clock.currentTime = C.JulianDate.fromDate(dateToUse);
+    v.clock.currentTime = C.JulianDate.fromDate(currentTime ?? new Date());
     v.scene.light = new C.SunLight();
     v.scene.globe.enableLighting = true;
-    v.scene.skyAtmosphere.brightnessShift =
-      -0.35 + Math.max(0, Math.sin(((hour - 6) / 24) * Math.PI * 2)) * 0.35;
-  }, [hour, currentTime]);
+  }, [currentTime]);
 
   return (
     <div className="absolute inset-0 select-none">

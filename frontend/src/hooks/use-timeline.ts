@@ -14,6 +14,8 @@ export interface Timeline {
   stepHours: number;
   /** Cycle the times belong to, when known. */
   initTime: string | null;
+  /** Valid times (as `Date.toISOString()`) that have 3D volume data. */
+  volumeTimes: ReadonlySet<string>;
   error: Error | null;
 }
 
@@ -37,6 +39,7 @@ export function useTimeline(model: ForecastModel): Timeline {
         isFallback: true,
         stepHours: 1,
         initTime: null,
+        volumeTimes: new Set<string>(),
         error: q.error,
       };
     }
@@ -55,6 +58,9 @@ export function useTimeline(model: ForecastModel): Timeline {
       isFallback: false,
       stepHours: Math.max(1, step),
       initTime: q.data?.init_time ?? null,
+      volumeTimes: new Set(
+        (q.data?.volume_valid_times ?? []).map((t) => new Date(t).toISOString()),
+      ),
       error: q.error,
     };
   }, [q.data, q.error]);
