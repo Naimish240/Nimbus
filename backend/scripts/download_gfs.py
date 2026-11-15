@@ -17,7 +17,7 @@ def setup():
 def cleanup_old_files():
     print("Running 7-day cleanup policy...")
     now = time.time()
-    for f in glob.glob(os.path.join(DATA_DIR, "*.grib2*")):
+    for f in glob.glob(os.path.join(DATA_DIR, "GFS", "*.grib2*")):
         if os.stat(f).st_mtime < now - 7 * 86400:
             print(f"Deleting {f}")
             os.remove(f)

@@ -1,6 +1,6 @@
 # Nimbus Weather Platform
 
-Nimbus is an advanced weather forecasting and visualization platform. It allows users to explore global atmospheric data via a seamless 2D flat map with real wind vector particle streamlines and an immersive 3D globe powered by CesiumJS.
+Nimbus is an advanced weather forecasting and visualization platform. It allows users to explore global atmospheric data via a 2D Leaflet map and an immersive 3D globe powered by CesiumJS.
 
 Nimbus fetches real-time NOAA GFS (Global Forecast System) models natively from `.grib2` outputs, extracts multi-layer atmospheric and soil profiles, and streams interactive layers directly to the client UI.
 
@@ -9,7 +9,7 @@ Nimbus fetches real-time NOAA GFS (Global Forecast System) models natively from 
 ## Features
 
 - **2D Map & 3D Globe Sync:** Search and scan global weather regions on a 2D Leaflet map, then drop a marker to dive into a 3D atmosphere in CesiumJS.
-- **Real Wind Vector Streamlines:** Vector field particle animation driven by actual `u10` and `v10` GFS wind vectors with smooth motion trails.
+- **3D Wind Arrows:** The 3D view draws wind arrows from GFS pressure-level winds. (2D wind streamlines are not implemented yet.)
 - **Location Profile Side Panel:** Click anywhere on the map to query the nearest GFS grid point for surface weather (temperature, humidity, wind, precipitation) as well as upper-air (500 hPa) and topsoil temperature profiles.
 - **Native GRIB2 Processing:** Fast direct parsing of NOAA NOMADS GFS `.grib2` files using `xarray` and `cfgrib`.
 - **Glassmorphic UI:** Built with React, Tailwind CSS, TanStack Router, Vite, and Lucide icons.
@@ -135,14 +135,12 @@ You can now open `http://192.168.1.4:5173` on any device on your network!
 
 You can spin up the backend API, persist datasets/database, and enable health checks with a single command:
 
+There is no root `docker-compose.yml`; the compose files live in `backend/` and `frontend/`.
+
 ```bash
-# From the project root:
+cd backend
 docker compose up --build -d
-
-# View logs:
 docker compose logs -f backend
-
-# Stop the backend:
 docker compose down
 ```
 
