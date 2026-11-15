@@ -9,7 +9,7 @@ export interface TooltipData {
   vis: number | null;
   windSpd: number | null;
   windDir: string | null;
-  /** null when the source has no PoD scores (WRF runs) */
+  /** null when the profile has no scores (point outside the data) */
   lightningPoD: number | null;
   rainbowPoD: number | null;
   antisolarAzimuth: number;

@@ -1,4 +1,5 @@
 import type { LatLon, ProfileResponse, SoundingPoint } from "@/lib/api-types";
+import { podFromVolume } from "@/lib/phenomena";
 import type { Volume } from "@/lib/volume";
 
 function layerName(altKm: number): string {
@@ -31,7 +32,8 @@ const round = (n: number, d = 1) => Number(n.toFixed(d));
 
 /**
  * A point profile from a volume column, for sources that have no /profile endpoint (WRF runs).
- * Surface fields and a sounding by height; there are no PoD scores, CAPE or visibility.
+ * Surface fields, a sounding by height, and lightning and rainbow scores diagnosed from the
+ * column (CAPE is estimated from it). There is no visibility.
  */
 export function profileFromVolume(v: Volume, point: LatLon, model = "wrf"): ProfileResponse {
   const col = nearestColumn(v, point);
@@ -83,6 +85,7 @@ export function profileFromVolume(v: Volume, point: LatLon, model = "wrf"): Prof
       layer: layerName(altKm),
     });
   }
+  const pod = podFromVolume(v, point.lat, point.lon);
   return {
     model: model as ProfileResponse["model"],
     lat: point.lat,
@@ -92,6 +95,7 @@ export function profileFromVolume(v: Volume, point: LatLon, model = "wrf"): Prof
     valid_time: v.header.valid_time,
     nearest_grid: { lat: round(col.lat, 4), lon: round(col.lon, 4) },
     surface,
+    ...(pod ? { pod } : {}),
     sounding,
   };
 }

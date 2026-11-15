@@ -401,36 +401,36 @@ scores (including for WRF runs) and the sun direction.
 
 Lightning:
 
-- [ ] Bring back the old look and feel from `c49b061`: jagged cloud-to-ground strokes scattered at
+- [x] Bring back the old look and feel from `c49b061`: jagged cloud-to-ground strokes scattered at
       random, pale blue, flashing briefly with random brightness. Show it to the owner next to the
       current version before deleting either.
-- [ ] Trigger on a good score, not on exact columns. Use the per-column lightning score from
+- [x] Trigger on a good score, not on exact columns. Use the per-column lightning score from
       `phenomena.ts` (or the pin's score where there is no volume). Where the score is 40% or more,
       scatter strokes at random inside that area; more strokes and faster flashing as the score
       rises (about 6 strokes at 40%, 20 or more at 80%).
-- [ ] Re-roll positions every few seconds so strokes move around the stormy area instead of
+- [x] Re-roll positions every few seconds so strokes move around the stormy area instead of
       repeating at fixed spots.
-- [ ] Scale strokes to the scene: start at the cloud layer above the spot (or 3–5 km if there is
+- [x] Scale strokes to the scene: start at the cloud layer above the spot (or 3–5 km if there is
       none), end at the terrain, heights multiplied by the vertical exaggeration, sideways wander
       scaled with the stroke so it is visible at the default 400 km view.
-- [ ] Keep the "3D Bolts" button: on forces strokes around the pin even with a low score, off
+- [x] Keep the "3D Bolts" button: on forces strokes around the pin even with a low score, off
       hides them. Reset the override when the pin or the time changes, so hiding once does not
       hide every later storm.
-- [ ] One draw path for all strokes (one primitive with per-stroke flash), not hundreds of
+- [x] One draw path for all strokes (one primitive with per-stroke flash), not hundreds of
       entities with callbacks.
 
 Rainbow (first version):
 
-- [ ] Show it when the pin's rainbow score is 40% or more (sun between 0° and 42°, rain, broken
+- [x] Show it when the pin's rainbow score is 40% or more (sun between 0° and 42°, rain, broken
       cloud), and on the "3D Rainbow" button.
-- [ ] Make it large and obvious, and make it a **semicircle** (owner's choice, 2026-11-15: "that's
+- [x] Make it large and obvious, and make it a **semicircle** (owner's choice, 2026-11-15: "that's
       what people expect"): an arch standing on the ground in the direction opposite the sun, sized
       to the view (about a third of the camera range across, re-sized when the camera zooms), not
       to the true distance of the rain. Never a full ring, at any zoom.
-- [ ] Make it look like a rainbow: smooth red-to-violet gradient with red outside, soft edges,
+- [x] Make it look like a rainbow: smooth red-to-violet gradient with red outside, soft edges,
       fading toward the ground, a fainter secondary bow outside it, and a slightly brighter sky
       inside the arc. No hard-edged lines.
-- [ ] Do not stretch it with the vertical exaggeration (it must stay circular).
+- [x] Do not stretch it with the vertical exaggeration (it must stay circular).
 
 Quality bar (owner, 2026-11-15): more realism is welcome for both effects, but **neither may look
 worse than the version at commit `c49b061`**. That commit is the baseline. Capture screenshots or a
@@ -439,15 +439,46 @@ against them, and keep the baseline rendering if a change does not clearly beat 
 
 Shared:
 
-- [ ] Replace the two status lines in the pin tooltip with one short line each that says why the
+- [x] Replace the two status lines in the pin tooltip with one short line each that says why the
       effect is on ("storm score 62%", "rain opposite a low sun"). No disclaimers.
-- [ ] Vitest: stroke count versus score, strokes stay inside the scored area, arc direction equals
+- [x] Vitest: stroke count versus score, strokes stay inside the scored area, arc direction equals
       the antisolar azimuth.
 
 Done when: with a stormy volume loaded, strokes flicker across the stormy area in the default view
 without touching any control; with a qualifying sun and rain, a rainbow is the first thing you
 notice; and the owner has seen both and approved them. Test with a synthetic storm (the cached
 Delhi November data is dry and will show nothing on its own).
+
+Progress 2026-11-15 (Sonnet), S10 built, **owner approval still open**:
+
+- Open the app with `?fx=new` (default), `?fx=classic` (the lightning and rainbow exactly as committed
+  in c49b061, kept in `layers/effects-classic.ts`) or `?fx=rewrite` (the physically sized rewrite, still in
+  `layers/effects.ts`) to compare the three. Nothing was deleted: the owner has to look at them side by
+  side first. In dev, `?storm=85` pretends the pin scores 85 % so strokes show without a real storm.
+- Lightning (`layers/storm.ts`, rules in `lib/storm.ts`): from a 40 % score, 6 strokes, rising to 20 at
+  80 %; flashes every 3.5 s at 40 % down to 1 s at 100 %, bright or dim at random, pale blue, with a soft
+  halo and one or two branches per stroke. Strokes are scattered over every forecast column that scores
+  40 % or more (`stormCells` in `phenomena.ts`), weighted toward the highest scores, and re-rolled every
+  4 s. Without a storm map, or when "3D Bolts" is pressed, they are scattered around the pin over about
+  the width of the view. One primitive, flash by a per-stroke colour update each frame.
+- Rainbow (`layers/arch.ts`, geometry in `lib/arch.ts`): a semicircle (180°, never a ring) standing on
+  the ground toward the antisolar azimuth, about a third of the camera range across and re-sized when
+  the camera zooms, red outside to violet inside, soft edges, fading feet, a fainter secondary bow,
+  and a brighter sky inside. Not stretched by the vertical exaggeration.
+- Buttons: a press now resets when the pin or the time changes. The tooltip says why each effect is on
+  ("storm score 85%", "rain opposite a low sun (12°)") with no disclaimer.
+- Tests: 24 new in `lib/storm.test.ts` and `lib/arch.test.ts` (stroke count vs score, strokes stay
+  inside the scored area and 3 km tall, arc direction equals the antisolar azimuth, semicircle,
+  colours). Checked in the browser with a forced storm and a forced rainbow: both draw.
+- Found and fixed on the way: the Cesium npm swap broke the heatmap (`SingleTileImageryProvider` needs
+  an explicit tile size since 1.121) and crashed viewer start-up; fixed in `layers/heatmap.ts`.
+- This commit also includes the earlier uncommitted rewrite that S10 builds on (`phenomena.ts`, `sun.ts`,
+  the `effects.ts` rewrite, the tooltip and the profile-from-volume scores), because the new layers need
+  its types and scores and could not be committed without it.
+- Not done: the baseline screenshots next to the new look, and the owner's decision. Also still to
+  judge: stroke and arch sizes at the restored 6 km default camera (they were tuned in that view only),
+  and a real storm (no stormy volume is cached).
+
 
 Progress 2026-11-15 (Sonnet), partly done:
 

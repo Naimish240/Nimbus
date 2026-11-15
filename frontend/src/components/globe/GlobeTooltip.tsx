@@ -16,6 +16,9 @@ export const GlobeTooltip = forwardRef<
     onMinimizedChange: (minimized: boolean) => void;
     lightningActive: boolean;
     rainbowActive: boolean;
+    /** What the forecast says about each in the scene, shown under the scores. */
+    lightningNote: string;
+    rainbowNote: string;
     onToggleLightning: () => void;
     onToggleRainbow: () => void;
     onOpenSounding?: (() => void) | undefined;
@@ -27,6 +30,8 @@ export const GlobeTooltip = forwardRef<
     onMinimizedChange,
     lightningActive,
     rainbowActive,
+    lightningNote,
+    rainbowNote,
     onToggleLightning,
     onToggleRainbow,
     onOpenSounding,
@@ -166,10 +171,11 @@ export const GlobeTooltip = forwardRef<
                   </div>
                 </div>
 
-                {/* Illustrative effects: labelled so they are not mistaken for forecast data */}
-                <p className="mt-2 font-mono text-[9px] leading-tight text-white/45">
-                  Bolts and rainbow are illustrations, not forecast data.
-                </p>
+                {/* What the 3D bolts and bow are drawn from */}
+                <div className="mt-2 space-y-0.5 font-mono text-[9px] leading-tight text-white/60">
+                  <p>⚡ {lightningNote}</p>
+                  <p>🌈 {rainbowNote}</p>
+                </div>
                 <div className="mt-2 pt-1.5 border-t border-white/10 flex gap-1.5">
                   <button
                     type="button"

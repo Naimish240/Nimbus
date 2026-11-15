@@ -48,8 +48,12 @@ export function createHeatmapLayer(): GlobeLayer & { setAlpha(alpha: number): vo
           : [null, null];
     if (!field || !map) return;
     const [w, s, e, n] = field.bbox;
+    const canvas = fieldToCanvas(field, map);
     const provider = new C.SingleTileImageryProvider({
-      url: fieldToCanvas(field, map).toDataURL("image/png"),
+      url: canvas.toDataURL("image/png"),
+      // Required since Cesium 1.121: the provider is created synchronously, so it cannot read the size.
+      tileWidth: canvas.width,
+      tileHeight: canvas.height,
       rectangle: C.Rectangle.fromDegrees(w, s, e, n),
     });
     layer = viewer.imageryLayers.addImageryProvider(provider);

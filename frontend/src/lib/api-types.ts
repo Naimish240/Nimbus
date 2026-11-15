@@ -143,7 +143,7 @@ export interface ProfileResponse {
   valid_time: string;
   nearest_grid: { lat: number; lon: number } | null;
   surface: SurfaceObs;
-  /** Not available for WRF runs, which have no CAPE or solar-position scores. */
+  /** From the backend for GFS/IFS; diagnosed from the volume column for WRF runs. */
   pod?: { lightning: LightningPod; rainbow: RainbowPod };
   sounding: SoundingPoint[];
 }

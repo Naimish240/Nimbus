@@ -1,4 +1,12 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { loadCesium } from "@/lib/cesium-loader";
 import type { ProfileResponse } from "@/lib/api-types";
 import { GlobeTooltip, type GlobeTooltipHandle } from "@/components/globe/GlobeTooltip";
@@ -10,11 +18,13 @@ import {
   type CesiumViewer,
   type LayerContext,
   type LayerToggles,
-  type PointWeather,
+  type RainbowDraw,
+  type StormInput,
   type SceneData,
   type SliceAxis,
   type WeatherFeature,
 } from "@/components/globe/types";
+import { diagnoseRainbow, previewSite, STRIKE_POD, stormCells, strikeSites } from "@/lib/phenomena";
 
 export type { LayerToggles, WeatherFeature };
 
@@ -51,16 +61,11 @@ export type WeatherGlobeHandle = {
 
 const CENTER = { lon: 78.96, lat: 20.59 };
 
-function pointFromProfile(p: ProfileResponse | null | undefined): PointWeather | null {
-  if (!p?.pod) return null;
-  return {
-    thunder: false,
-    lightningPoD: p.pod.lightning?.pod ?? 0,
-    rainbowPoD: p.pod.rainbow?.pod ?? 0,
-    antisolarAzimuth: p.pod.rainbow?.antisolar_azimuth_deg ?? 270,
-    sunElevation: p.pod.rainbow?.sun_elevation_deg ?? 15,
-  };
-}
+/** Distance a rainbow is drawn at when no rain fixes it, and the range it is kept within so it
+ *  stays readable at regional zoom. */
+const BOW_DEFAULT_M = 60_000;
+const BOW_MIN_M = 40_000;
+const BOW_MAX_M = 100_000;
 
 const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe(
   {
@@ -103,23 +108,100 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     pointWeather ? tooltipFromProfile(pointWeather) : null,
   );
 
-  const point = pointFromProfile(pointWeather);
-  const lightningActive =
-    userLightning !== null ? userLightning : Boolean((point?.lightningPoD ?? 0) >= 40);
-  const rainbowActive =
-    userRainbow !== null ? userRainbow : Boolean((point?.rainbowPoD ?? 0) >= 40);
+  // Lightning and the rainbow come from the volume: where it scores thunderstorms, and whether
+  // an observer at the pin has rain opposite a low sun. Without a volume (IFS, or an hour that has
+  // none) the pin's own scores stand in. The buttons override: on shows a preview even when the
+  // forecast has none, off hides them.
+  const pin = entry ?? CENTER;
+  const volume = data.volume;
+  // Development only: `?storm=80` pretends the pin scores 80 % so strokes can be seen without a real storm.
+  const devStorm = import.meta.env.DEV
+    ? Number(new URLSearchParams(window.location.search).get("storm") ?? NaN)
+    : NaN;
+  const pinLightning = Number.isFinite(devStorm)
+    ? devStorm
+    : (pointWeather?.pod?.lightning.pod ?? 0);
+  const pinRainbow = pointWeather?.pod?.rainbow.pod ?? 0;
+  const timeMs = volume ? Date.parse(volume.header.valid_time) : (currentTime?.getTime() ?? 0);
+
+  const forecastSites = useMemo(() => {
+    if (volume) return strikeSites(volume);
+    return pinLightning >= STRIKE_POD
+      ? [previewSite(null, pin.lat, pin.lon, pinLightning, true)]
+      : [];
+  }, [volume, pin.lat, pin.lon, pinLightning]);
+  const bow = useMemo(
+    () => diagnoseRainbow(volume, pin.lat, pin.lon, new Date(timeMs || Date.now())),
+    [volume, pin.lat, pin.lon, timeMs],
+  );
+  const sunAllowsBow = bow.sunElevation > 0 && bow.sunElevation <= 42;
+  const bowForecast = bow.forecast || (!volume && sunAllowsBow && pinRainbow >= 40);
+
+  const lightningActive = userLightning ?? (forecastSites.length > 0 || Number.isFinite(devStorm));
+  const rainbowActive = userRainbow ?? bowForecast;
+
+  const lightning = useMemo(
+    () =>
+      !lightningActive
+        ? []
+        : forecastSites.length > 0
+          ? forecastSites
+          : [previewSite(volume, pin.lat, pin.lon)],
+    [lightningActive, forecastSites, volume, pin.lat, pin.lon],
+  );
+  // Stormy area for the stroke renderer: every column that scores a thunderstorm.
+  const cells = useMemo(() => (volume ? stormCells(volume) : []), [volume]);
+  const storm = useMemo<StormInput | null>(
+    () =>
+      lightningActive ? { cells, pin: { lat: pin.lat, lon: pin.lon }, pinPod: pinLightning } : null,
+    [lightningActive, cells, pin.lat, pin.lon, pinLightning],
+  );
+  const rainbow = useMemo<RainbowDraw | null>(
+    () =>
+      rainbowActive
+        ? {
+            antisolarAzimuth: bow.antisolarAzimuth,
+            // A preview outside the valid sun angles is drawn as if the sun were just inside them.
+            sunElevation: Math.max(0.5, Math.min(41, bow.sunElevation)),
+            rangeM: Math.max(BOW_MIN_M, Math.min(BOW_MAX_M, bow.rainDistanceM ?? BOW_DEFAULT_M)),
+            forecast: bowForecast,
+          }
+        : null,
+    [rainbowActive, bow, bowForecast],
+  );
+
+  // The tooltip says why each effect is on, in a few words.
+  const stormPod = Math.max(
+    Number.isFinite(devStorm) ? devStorm : 0,
+    forecastSites.reduce((m, st) => Math.max(m, st.pod), 0),
+    cells.reduce((m, c) => Math.max(m, c.pod), 0),
+  );
+  const lightningNote =
+    stormPod >= STRIKE_POD ? `storm score ${stormPod}%` : "no storm forecast here";
+  const rainbowNote = bowForecast
+    ? `rain opposite a low sun (${Math.round(bow.sunElevation)}°)`
+    : volume || !sunAllowsBow
+      ? bow.note
+      : "conditions not met";
+
+  // A button press only lasts for the pin and the time it was made at: hiding a storm once must not
+  // hide every later one.
+  useEffect(() => {
+    setUserLightning(null);
+    setUserRainbow(null);
+  }, [pin.lat, pin.lon, timeMs]);
 
   // Latest props for code that runs outside React's render (Cesium callbacks).
   const latest = useRef({
     toggles: layerToggles,
     data,
-    point,
     heatmapIntensity,
     exaggeration,
     sliceAxis,
     showDomain,
-    showLightning: lightningActive,
-    showRainbow: rainbowActive,
+    storm,
+    lightning,
+    rainbow,
     onFeature,
     onLocation,
     onCameraMove,
@@ -127,13 +209,13 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
   latest.current = {
     toggles: layerToggles,
     data,
-    point,
     heatmapIntensity,
     exaggeration,
     sliceAxis,
     showDomain,
-    showLightning: lightningActive,
-    showRainbow: rainbowActive,
+    storm,
+    lightning,
+    rainbow,
     onFeature,
     onLocation,
     onCameraMove,
@@ -169,13 +251,13 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       center: entryRef.current,
       toggles: l.toggles,
       data: l.data,
-      point: l.point,
       heatmapIntensity: l.heatmapIntensity,
       exaggeration: l.exaggeration,
       sliceAxis: l.sliceAxis,
       showDomain: l.showDomain,
-      showLightning: l.showLightning,
-      showRainbow: l.showRainbow,
+      storm: l.storm,
+      lightning: l.lightning,
+      rainbow: l.rainbow,
     };
     for (const layer of layers.all) layer.update(ctx);
     setRoadsVisibleRef.current(Boolean(l.toggles.roads));
@@ -220,9 +302,9 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     buildLayers,
     layerToggles,
     entry,
-    userRainbow,
-    userLightning,
-    pointWeather,
+    storm,
+    lightning,
+    rainbow,
     data,
     exaggeration,
     sliceAxis,
@@ -364,6 +446,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         onMinimizedChange={setTooltipMinimized}
         lightningActive={lightningActive}
         rainbowActive={rainbowActive}
+        lightningNote={lightningNote}
+        rainbowNote={rainbowNote}
         onToggleLightning={() => setUserLightning(!lightningActive)}
         onToggleRainbow={() => setUserRainbow(!rainbowActive)}
         onOpenSounding={onOpenSounding}

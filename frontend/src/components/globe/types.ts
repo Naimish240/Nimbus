@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Cesium is loaded from a CDN at runtime and ships no bundled types here */
 import type { SurfaceFields } from "@/lib/fields";
+import type { StrikeSite } from "@/lib/phenomena";
+import type { StormCell } from "@/lib/storm";
 import type { Volume } from "@/lib/volume";
 
 export type Cesium = any;
@@ -30,13 +32,23 @@ export type SliceAxis = "we" | "sn";
 
 export type WeatherFeature = { kind: string; distance: string; value: string; movement: string };
 
-/** Values at the focal point, from its point profile. Only the illustrative effects use them. */
-export interface PointWeather {
-  thunder: boolean;
-  lightningPoD: number;
-  rainbowPoD: number;
+/** The stormy area to scatter lightning strokes over (the S10 renderer). */
+export interface StormInput {
+  /** Forecast columns that score a thunderstorm; empty without a volume. */
+  cells: StormCell[];
+  pin: { lat: number; lon: number };
+  /** The pin's own lightning score, used when there are no cells. */
+  pinPod: number;
+}
+
+/** The rainbow to draw: the 42° cone around the antisolar direction of an observer at the pin. */
+export interface RainbowDraw {
   antisolarAzimuth: number;
   sunElevation: number;
+  /** Distance from the observer at which the bow is drawn (the rain it appears in), metres. */
+  rangeM: number;
+  /** False for a preview the forecast does not support; drawn fainter, without a secondary bow. */
+  forecast: boolean;
 }
 
 /** The weather the scene draws: a 3D volume when there is one, and the surface fields for heatmaps. */
@@ -52,13 +64,16 @@ export interface LayerContext {
   center: { lon: number; lat: number };
   toggles: LayerToggles;
   data: SceneData;
-  point: PointWeather | null;
   heatmapIntensity: number;
   /** Vertical exaggeration applied to terrain; layers multiply heights by it. */
   exaggeration: number;
   sliceAxis: SliceAxis;
-  showLightning: boolean;
-  showRainbow: boolean;
+  /** Stormy area to scatter strokes over, or null when lightning is hidden. */
+  storm: StormInput | null;
+  /** Lightning strike sites to draw (empty when hidden or none). */
+  lightning: StrikeSite[];
+  /** Rainbow to draw, or null. */
+  rainbow: RainbowDraw | null;
   /** Draw the outline of the data domain (WRF runs). */
   showDomain: boolean;
 }
