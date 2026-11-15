@@ -10,8 +10,12 @@ import { PinnedProfilePanel, type PinTab } from "@/components/home/PinnedProfile
 import { SettingsModal } from "@/components/SettingsModal";
 import type { LayerToggles, WeatherFeature, WeatherGlobeHandle } from "@/components/WeatherGlobe";
 import { useTimeline } from "@/hooks/use-timeline";
-import { gridQuery, profileQuery, volumeQuery } from "@/lib/api";
-import type { ForecastModel, LatLon } from "@/lib/api-types";
+import { gridQuery, profileQuery, volumeQuery, wrfRunsQuery, wrfVolumeQuery } from "@/lib/api";
+import type { ForecastModel, LatLon, WrfRun } from "@/lib/api-types";
+import { profileFromVolume } from "@/lib/profile-from-volume";
+import { isWrf, parseSource, wrfRunId, wrfSource, type Source } from "@/lib/sources";
+import { extentKm, framingRange, type WrfDraft } from "@/lib/wrf";
+import { WrfPanel } from "@/components/home/WrfPanel";
 import { boxAround, surfaceFromGrid, surfaceFromVolume } from "@/lib/fields";
 import { DEFAULT_CAMERA } from "@/components/globe/scene";
 import type { SliceAxis } from "@/components/globe/types";
@@ -45,10 +49,9 @@ export const Route = createFileRoute("/")({
 const MODEL_KEY = "nimbus_forecast_model";
 const PREFETCH_AHEAD = 2;
 
-function loadModel(): ForecastModel {
+function loadModel(): Source {
   try {
-    const saved = localStorage.getItem(MODEL_KEY);
-    return saved === "ifs" ? "ifs" : "gfs";
+    return parseSource(localStorage.getItem(MODEL_KEY));
   } catch {
     return "gfs";
   }
@@ -108,12 +111,59 @@ function AtmosphericFinder() {
     lon: 78.96,
     lat: 20.59,
   });
-  const [forecastModel, setForecastModel] = useState<ForecastModel>(loadModel);
+  const [forecastModel, setForecastModel] = useState<Source>(loadModel);
+  const [wrfOpen, setWrfOpen] = useState(false);
+  const [wrfDraft, setWrfDraft] = useState<WrfDraft | null>(null);
+  const [frame, setFrame] = useState<{ range: number; nonce: number } | null>(null);
 
   const globeRef = useRef<WeatherGlobeHandle>(null);
 
+  // ── Sources: GFS, IFS, or a completed WRF run ───────────────────────────
+  const runsQ = useQuery(wrfRunsQuery());
+  const runs = useMemo(() => runsQ.data ?? [], [runsQ.data]);
+  const onWrf = isWrf(forecastModel);
+  const wrfId = onWrf ? wrfRunId(forecastModel) : null;
+  const run: WrfRun | undefined = runs.find((r) => r.id === wrfId);
+  const globalModel: ForecastModel = onWrf ? "gfs" : forecastModel;
+  useEffect(() => {
+    // The selected run was deleted (expired): fall back to GFS.
+    if (onWrf && runsQ.isSuccess && !run) setForecastModel("gfs");
+  }, [onWrf, runsQ.isSuccess, run]);
+
+  /** Point the camera at a run's domain and fit it in view. */
+  const frameRun = useCallback((r: WrfRun) => {
+    if (r.center_lat === null || r.center_lon === null) return;
+    setLocation({ lat: r.center_lat, lon: r.center_lon });
+    const sideKm = ((r.grid_dx_m ?? 9000) / 1000) * (r.e_we ?? 100);
+    setFrame({ range: framingRange(sideKm), nonce: Date.now() });
+  }, []);
+
+  const handleModelChange = (model: Source) => {
+    setForecastModel(model);
+    setIndex(0);
+    if (isWrf(model)) {
+      const r = runs.find((x) => x.id === wrfRunId(model));
+      if (r) frameRun(r);
+      return;
+    }
+    try {
+      localStorage.setItem(MODEL_KEY, model);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
+  const openRun = (runId: string) => {
+    const r = runs.find((x) => x.id === runId);
+    setForecastModel(wrfSource(runId));
+    setIndex(0);
+    setView("3d");
+    setWrfOpen(false);
+    if (r) frameRun(r);
+  };
+
   // ── Time ─────────────────────────────────────────────────────────────────
-  const timeline = useTimeline(forecastModel);
+  const timeline = useTimeline(forecastModel, run);
   const count = timeline.times.length;
   const safeIndex = Math.min(index, count - 1);
   useEffect(() => {
@@ -141,28 +191,49 @@ function AtmosphericFinder() {
   // Wait for the real valid times: the local stand-in list would ask for hours that may not exist.
   const ready = !timeline.isFallback;
   const profileQ = useQuery({
-    ...profileQuery(forecastModel, activeCoord, targetISO),
-    enabled: ready,
+    ...profileQuery(globalModel, activeCoord, targetISO),
+    enabled: ready && !onWrf,
   });
-  const profile = profileQ.data;
 
-  // 3D data: the volume (GFS, inside the area with 3D data) for clouds, rain, wind and slices.
-  // Surface heatmaps come from the volume too, or from a surface grid where there is no volume.
+  // 3D data: the volume (GFS inside the area with 3D data, or a WRF run's domain) for clouds, rain,
+  // wind and slices. Surface heatmaps come from the volume too, or from a surface grid where there is
+  // no volume. A WRF run's point profile is read from its volume column.
   const box = useMemo(
     () => boxAround(activeCoord.lat, activeCoord.lon),
     [activeCoord.lat, activeCoord.lon],
   );
-  const wantVolume = ready && view === "3d" && forecastModel === "gfs";
-  const hasVolumeHour = timeline.volumeTimes.has(targetISO);
-  const volumeQ = useQuery({
-    ...volumeQuery(forecastModel, targetISO, box),
-    enabled: wantVolume && hasVolumeHour,
+  const wantGfsVolume = ready && view === "3d" && !onWrf;
+  const hasVolumeHour = onWrf || timeline.volumeTimes.has(targetISO);
+  const gfsVolumeQ = useQuery({
+    ...volumeQuery(globalModel, targetISO, box),
+    enabled: wantGfsVolume && hasVolumeHour,
   });
-  const volume = wantVolume && hasVolumeHour ? (volumeQ.data ?? null) : null;
+  const wrfVolumeQ = useQuery({
+    ...wrfVolumeQuery(wrfId ?? "", targetISO),
+    enabled: ready && onWrf && (view === "3d" || selectedProfile !== null),
+  });
+  const volumeQ = onWrf ? wrfVolumeQ : gfsVolumeQ;
+  const volume = onWrf
+    ? view === "3d"
+      ? (wrfVolumeQ.data ?? null)
+      : null
+    : wantGfsVolume && hasVolumeHour
+      ? (gfsVolumeQ.data ?? null)
+      : null;
   const gridQ = useQuery({
-    ...gridQuery(forecastModel, targetISO, box),
-    enabled: ready && view === "3d" && !volume && !volumeQ.isPending,
+    ...gridQuery(globalModel, targetISO, box),
+    enabled: ready && view === "3d" && !onWrf && !volume && !gfsVolumeQ.isPending,
   });
+  const profile = useMemo(
+    () =>
+      onWrf
+        ? wrfVolumeQ.data
+          ? profileFromVolume(wrfVolumeQ.data, activeCoord)
+          : undefined
+        : profileQ.data,
+    [onWrf, wrfVolumeQ.data, profileQ.data, activeCoord],
+  );
+  const profileError = onWrf ? wrfVolumeQ.error : profileQ.error;
   const surface = useMemo(() => {
     if (volume) return surfaceFromVolume(volume);
     return gridQ.data ? surfaceFromGrid(gridQ.data) : null;
@@ -172,13 +243,17 @@ function AtmosphericFinder() {
   const sceneNotice =
     view !== "3d"
       ? null
-      : forecastModel !== "gfs"
-        ? "3D cloud, rain and wind layers need GFS. Showing surface fields only."
-        : !hasVolumeHour
-          ? "No 3D data for this hour. Showing surface fields only."
-          : volumeQ.error
-            ? `${volumeQ.error.message}. Showing surface fields only.`
-            : null;
+      : onWrf
+        ? wrfVolumeQ.error
+          ? `${wrfVolumeQ.error.message}.`
+          : null
+        : globalModel !== "gfs"
+          ? "3D cloud, rain and wind layers need GFS. Showing surface fields only."
+          : !hasVolumeHour
+            ? "No 3D data for this hour. Showing surface fields only."
+            : gfsVolumeQ.error
+              ? `${gfsVolumeQ.error.message}. Showing surface fields only.`
+              : null;
 
   // Fetch the next steps ahead of the playhead so playback does not stall on every frame.
   useEffect(() => {
@@ -187,9 +262,13 @@ function AtmosphericFinder() {
       const t = timeline.times[safeIndex + k];
       if (!t) break;
       const iso = t.toISOString();
-      void queryClient.prefetchQuery(profileQuery(forecastModel, activeCoord, iso));
-      if (wantVolume && timeline.volumeTimes.has(iso)) {
-        void queryClient.prefetchQuery(volumeQuery(forecastModel, iso, box));
+      if (onWrf) {
+        void queryClient.prefetchQuery(wrfVolumeQuery(wrfId ?? "", iso));
+        continue;
+      }
+      void queryClient.prefetchQuery(profileQuery(globalModel, activeCoord, iso));
+      if (wantGfsVolume && timeline.volumeTimes.has(iso)) {
+        void queryClient.prefetchQuery(volumeQuery(globalModel, iso, box));
       }
     }
   }, [
@@ -198,15 +277,21 @@ function AtmosphericFinder() {
     timeline.times,
     timeline.volumeTimes,
     safeIndex,
-    forecastModel,
+    globalModel,
+    onWrf,
+    wrfId,
     activeCoord,
-    wantVolume,
+    wantGfsVolume,
     box,
   ]);
 
   useErrorToast("times-error", "Forecast times unavailable", timeline.error);
-  useErrorToast("profile-error", "Point forecast unavailable", profileQ.error);
-  useErrorToast("grid-error", "Surface forecast unavailable", view === "3d" ? gridQ.error : null);
+  useErrorToast("profile-error", "Point forecast unavailable", profileError);
+  useErrorToast(
+    "grid-error",
+    "Surface forecast unavailable",
+    view === "3d" && !onWrf ? gridQ.error : null,
+  );
 
   // ── Tour ─────────────────────────────────────────────────────────────────
   const handleRunTour = useCallback(() => {
@@ -254,18 +339,9 @@ function AtmosphericFinder() {
     });
   };
 
-  const handleModelChange = (model: ForecastModel) => {
-    setForecastModel(model);
-    try {
-      localStorage.setItem(MODEL_KEY, model);
-    } catch {
-      /* storage unavailable */
-    }
-  };
-
   const timeText = useMemo(() => formatClock(currentTime), [currentTime]);
   const dateText = useMemo(() => formatDay(currentTime), [currentTime]);
-  const dataError = volumeQ.error ?? gridQ.error ?? profileQ.error;
+  const dataError = volumeQ.error ?? gridQ.error ?? profileError ?? null;
 
   return (
     <main className="relative h-[100dvh] w-screen overflow-hidden bg-background font-sans text-foreground select-none">
@@ -274,6 +350,17 @@ function AtmosphericFinder() {
           <div id="tour-2d-map" className="h-full w-full">
             <WeatherMap2D
               center={location}
+              domain={
+                wrfOpen && wrfDraft
+                  ? {
+                      lat: wrfDraft.lat,
+                      lon: wrfDraft.lon,
+                      widthKm: extentKm(wrfDraft),
+                      heightKm: extentKm(wrfDraft),
+                    }
+                  : null
+              }
+              onDomainMove={(c) => setWrfDraft((d) => (d ? { ...d, lat: c.lat, lon: c.lon } : d))}
               selectedProfile={selectedProfile}
               onDropPoint={(pt) => {
                 setLocation(pt);
@@ -294,6 +381,8 @@ function AtmosphericFinder() {
             heatmapIntensity={heatmapIntensity}
             exaggeration={exaggeration}
             sliceAxis={sliceAxis}
+            showDomain={onWrf}
+            frame={frame}
             entry={location}
             data={sceneData}
             onFeature={setFeature}
@@ -311,6 +400,8 @@ function AtmosphericFinder() {
       <div className="atmosphere-vignette pointer-events-none absolute inset-0" />
 
       <AppHeader
+        onOpenWrf={() => setWrfOpen((o) => !o)}
+        wrfActive={wrfOpen}
         location={location}
         view={view}
         onReturnTo2D={() => setView("2d")}
@@ -319,15 +410,15 @@ function AtmosphericFinder() {
 
       <SceneNotice message={sceneNotice} />
 
-      {view === "2d" && !selectedProfile && <HowToPanel onRunTour={handleRunTour} />}
+      {view === "2d" && !selectedProfile && !wrfOpen && <HowToPanel onRunTour={handleRunTour} />}
 
       {selectedProfile && (
         <PinnedProfilePanel
           point={selectedProfile}
           view={view}
           profile={profile}
-          error={profileQ.error}
-          model={forecastModel}
+          error={profileError}
+          model={onWrf ? "wrf" : forecastModel}
           mobileTab={mobilePinTab}
           index={safeIndex}
           count={count}
@@ -350,6 +441,7 @@ function AtmosphericFinder() {
       {view === "3d" && (
         <LayerSheet
           model={forecastModel}
+          runs={runs}
           onModelChange={handleModelChange}
           index={safeIndex}
           count={count}
@@ -389,6 +481,18 @@ function AtmosphericFinder() {
         />
       )}
 
+      {wrfOpen && (
+        <WrfPanel
+          draft={wrfDraft}
+          onDraft={setWrfDraft}
+          pinned={location}
+          view={view}
+          onShowMap={() => setView("2d")}
+          onOpenRun={openRun}
+          onClose={() => setWrfOpen(false)}
+        />
+      )}
+
       <SettingsModal
         open={settingsOpen}
         onClose={handleCloseSettings}
@@ -396,8 +500,8 @@ function AtmosphericFinder() {
           handleCloseSettings();
           handleRunTour();
         }}
-        forecastModel={forecastModel}
-        onForecastModelChange={(model) => handleModelChange(model as ForecastModel)}
+        forecastModel={onWrf ? "gfs" : forecastModel}
+        onForecastModelChange={(model) => handleModelChange(parseSource(model))}
       />
     </main>
   );

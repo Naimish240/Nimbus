@@ -136,14 +136,14 @@ export const GlobeTooltip = forwardRef<
                     </span>
                     <span
                       className={`px-1 py-0.2 rounded text-[9.5px] font-bold ${
-                        data.lightningPoD >= 50
+                        (data.lightningPoD ?? 0) >= 50
                           ? "bg-red-500/30 text-red-300 border border-red-500/40"
-                          : data.lightningPoD >= 25
+                          : (data.lightningPoD ?? 0) >= 25
                             ? "bg-yellow-500/30 text-yellow-300 border border-yellow-500/40"
                             : "bg-white/10 text-white/70"
                       }`}
                     >
-                      {data.lightningPoD}%
+                      {fmt(data.lightningPoD, "%")}
                     </span>
                   </div>
 
@@ -153,15 +153,15 @@ export const GlobeTooltip = forwardRef<
                     </span>
                     <span
                       className={`px-1 py-0.2 rounded text-[9.5px] font-bold ${
-                        data.rainbowPoD >= 50
+                        (data.rainbowPoD ?? 0) >= 50
                           ? "bg-emerald-500/30 text-emerald-300 border border-emerald-500/40"
-                          : data.rainbowPoD >= 25
+                          : (data.rainbowPoD ?? 0) >= 25
                             ? "bg-cyan-500/30 text-cyan-300 border border-cyan-500/40"
                             : "bg-white/10 text-white/70"
                       }`}
                       title={`Antisolar: ${data.rainbowDirection}`}
                     >
-                      {data.rainbowPoD}%
+                      {fmt(data.rainbowPoD, "%")}
                     </span>
                   </div>
                 </div>

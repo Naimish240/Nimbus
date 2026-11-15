@@ -5,7 +5,8 @@ import { LayerButtons } from "@/components/home/LayerButtons";
 import { MapLegend } from "@/components/home/MapLegend";
 import { StepSlider } from "@/components/home/StepSlider";
 import type { LayerToggles, SliceAxis } from "@/components/globe/types";
-import type { ForecastModel } from "@/lib/api-types";
+import type { WrfRun } from "@/lib/api-types";
+import { wrfSource, type Source } from "@/lib/sources";
 import { stepLabel } from "@/lib/time";
 import {
   Select,
@@ -21,6 +22,7 @@ export type SheetPage = 0 | 1 | 2; // 0 = timeline, 1 = camera, 2 = layers
 export function LayerSheet({
   model,
   onModelChange,
+  runs,
   index,
   count,
   stepHours,
@@ -48,8 +50,10 @@ export function LayerSheet({
   page: bottomPage,
   onPage: setBottomPage,
 }: {
-  model: ForecastModel;
-  onModelChange: (model: ForecastModel) => void;
+  model: Source;
+  onModelChange: (model: Source) => void;
+  /** Completed WRF runs, selectable next to the global models. */
+  runs: WrfRun[];
   index: number;
   count: number;
   stepHours: number;
@@ -120,16 +124,19 @@ export function LayerSheet({
                 <div className="mb-3 flex items-center justify-between px-1">
                   <div className="flex items-center gap-3">
                     <div>
-                      <Select
-                        value={model}
-                        onValueChange={(v) => onModelChange(v as ForecastModel)}
-                      >
+                      <Select value={model} onValueChange={(v) => onModelChange(v as Source)}>
                         <SelectTrigger className="h-auto border-none bg-transparent p-0 font-mono text-sm font-bold text-foreground focus:ring-0">
                           <SelectValue placeholder="Model" />
                         </SelectTrigger>
                         <SelectContent className="bg-panel/90 backdrop-blur-2xl border-border/60 text-foreground">
                           <SelectItem value="gfs">GFS (0.25°)</SelectItem>
                           <SelectItem value="ifs">IFS (0.4°)</SelectItem>
+                          {runs.map((r) => (
+                            <SelectItem key={r.id} value={wrfSource(r.id)}>
+                              WRF{" "}
+                              {r.label || `${r.e_we}×${r.e_sn} @ ${(r.grid_dx_m ?? 0) / 1000} km`}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                       <div className="flex items-center gap-1.5 mt-0.5">
@@ -159,7 +166,7 @@ export function LayerSheet({
                   />
                   <DataStamp
                     className="mt-1.5 block px-1"
-                    model={model}
+                    model={model.startsWith("wrf") ? "wrf" : model}
                     initTime={initTime}
                     validTime={validTime}
                     error={dataError}

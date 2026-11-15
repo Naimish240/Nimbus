@@ -2,6 +2,10 @@ import { queryOptions, keepPreviousData } from "@tanstack/react-query";
 import { getApiBaseUrl } from "@/lib/config";
 import { decodeVolumeGzip, type Volume } from "@/lib/volume";
 import type {
+  WrfJob,
+  WrfLimits,
+  WrfRun,
+  WrfSubmit,
   ForecastModel,
   GridResponse,
   LatLon,
@@ -117,6 +121,110 @@ export const volumeQuery = (source: ForecastModel, time: string, bbox: Bbox) =>
       return decodeVolumeGzip(await res.arrayBuffer());
     },
     staleTime: 30 * MINUTE,
+    gcTime: 10 * MINUTE,
+    retry,
+    placeholderData: keepPreviousData,
+  });
+
+// ── WRF ─────────────────────────────────────────────────────────────────────
+
+export const wrfLimitsQuery = () =>
+  queryOptions({
+    queryKey: ["wrf", "limits"] as const,
+    queryFn: ({ signal }) => getJson<WrfLimits>("/wrf/limits", signal),
+    staleTime: 60 * MINUTE,
+    retry,
+  });
+
+export const wrfEstimateQuery = (dxM: number, eWe: number, eSn: number, hours: number) =>
+  queryOptions({
+    queryKey: ["wrf", "estimate", dxM, eWe, eSn, hours] as const,
+    queryFn: ({ signal }) =>
+      getJson<{ minutes: number }>(
+        `/wrf/estimate?dx_m=${dxM}&e_we=${eWe}&e_sn=${eSn}&hours=${hours}`,
+        signal,
+      ),
+    staleTime: 60 * MINUTE,
+    retry,
+  });
+
+/** Jobs poll quickly while any is queued or running, slowly otherwise. */
+export const wrfJobsQuery = () =>
+  queryOptions({
+    queryKey: ["wrf", "jobs"] as const,
+    queryFn: ({ signal }) => getJson<WrfJob[]>("/wrf/jobs", signal),
+    refetchInterval: (q) =>
+      q.state.data?.some((j) => j.status === "QUEUED" || j.status === "RUNNING") ? 5_000 : 30_000,
+    retry,
+  });
+
+export const wrfRunsQuery = () =>
+  queryOptions({
+    queryKey: ["wrf", "runs"] as const,
+    queryFn: ({ signal }) => getJson<WrfRun[]>("/wrf/runs", signal),
+    refetchInterval: 30_000,
+    retry,
+  });
+
+export const wrfLogsQuery = (jobId: string, active: boolean) =>
+  queryOptions({
+    queryKey: ["wrf", "logs", jobId] as const,
+    queryFn: ({ signal }) =>
+      getJson<{ lines: string[] }>(`/wrf/jobs/${jobId}/logs?tail=60`, signal),
+    refetchInterval: active ? 4_000 : false,
+    retry,
+  });
+
+async function postWrf<T>(path: string, password: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
+      method: "POST",
+      // The password goes in a header, never in the URL (URLs end up in access logs).
+      headers: { "Content-Type": "application/json", "X-WRF-Password": password },
+      body: body === undefined ? null : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(`Cannot reach the Nimbus server at ${getApiBaseUrl()}`, 0);
+  }
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const j = (await res.json()) as { detail?: unknown };
+      if (typeof j.detail === "string") detail = j.detail;
+    } catch {
+      /* keep the status line */
+    }
+    throw new ApiError(detail, res.status);
+  }
+  return (await res.json()) as T;
+}
+
+export const submitWrfRun = (password: string, req: WrfSubmit) =>
+  postWrf<{ job_id: string; estimated_minutes: number }>("/wrf/submit", password, req);
+
+export const cancelWrfJob = (password: string, jobId: string) =>
+  postWrf<{ status: string }>(`/wrf/jobs/${jobId}/cancel`, password);
+
+/** A completed run's volume at a valid time. */
+export const wrfVolumeQuery = (runId: string, time: string) =>
+  queryOptions({
+    queryKey: ["volume", "wrf", runId, time] as const,
+    queryFn: async ({ signal }): Promise<Volume> => {
+      let res: Response;
+      try {
+        res = await fetch(
+          `${getApiBaseUrl()}/volume/wrf?run_id=${encodeURIComponent(runId)}&time=${encodeURIComponent(time)}`,
+          { signal },
+        );
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") throw e;
+        throw new ApiError(`Cannot reach the Nimbus server at ${getApiBaseUrl()}`, 0);
+      }
+      if (!res.ok) throw new ApiError(`${res.status} ${res.statusText}`, res.status);
+      return decodeVolumeGzip(await res.arrayBuffer());
+    },
+    staleTime: 60 * MINUTE,
     gcTime: 10 * MINUTE,
     retry,
     placeholderData: keepPreviousData,

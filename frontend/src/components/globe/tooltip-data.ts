@@ -9,8 +9,9 @@ export interface TooltipData {
   vis: number | null;
   windSpd: number | null;
   windDir: string | null;
-  lightningPoD: number;
-  rainbowPoD: number;
+  /** null when the source has no PoD scores (WRF runs) */
+  lightningPoD: number | null;
+  rainbowPoD: number | null;
   antisolarAzimuth: number;
   rainbowDirection: string;
 }
@@ -32,8 +33,8 @@ export function tooltipFromProfile(p: ProfileResponse): TooltipData | null {
     windDir: hasWind
       ? `${Math.round(((Math.atan2(-s.u10!, -s.v10!) * 180) / Math.PI + 360) % 360)}°`
       : null,
-    lightningPoD: p.pod?.lightning?.pod ?? 0,
-    rainbowPoD: p.pod?.rainbow?.pod ?? 0,
+    lightningPoD: p.pod ? p.pod.lightning.pod : null,
+    rainbowPoD: p.pod ? p.pod.rainbow.pod : null,
     antisolarAzimuth: asAz,
     rainbowDirection: p.pod?.rainbow?.direction_label ?? `${asAz}°`,
   };

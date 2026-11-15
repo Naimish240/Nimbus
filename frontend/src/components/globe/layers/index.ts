@@ -1,4 +1,5 @@
 import { createCloudsLayer } from "./clouds";
+import { createDomainLayer } from "./domain";
 import { createLightningLayer, createRainbowLayer } from "./effects";
 import { createHeatmapLayer } from "./heatmap";
 import { createRainLayer } from "./rain";
@@ -16,6 +17,7 @@ export function createLayers() {
       createRainLayer(),
       createWindLayer(),
       createSliceLayer(),
+      createDomainLayer(),
       createLightningLayer(),
       createRainbowLayer(),
     ],

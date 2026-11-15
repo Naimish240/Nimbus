@@ -43,6 +43,7 @@ def run_to_dict(run: WrfRuns) -> Dict[str, Any]:
     cfg = run.config or {}
     return {
         "id": run.id,
+        "label": cfg.get("label"),
         "domain_id": run.domain_id,
         "status": run.status,
         "progress": run.progress,

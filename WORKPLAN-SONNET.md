@@ -321,12 +321,37 @@ Notes:
 
 Needs: S4, S7.
 
-- [ ] Domain picker on the 2D map: draw or drag a box around the city, choose grid spacing, show the
+- [x] Domain picker on the 2D map: draw or drag a box around the city, choose grid spacing, show the
       resulting grid size and an estimated run time.
-- [ ] Submit form and a jobs panel (status, progress bar, log tail, cancel).
-- [ ] Add completed WRF runs to the model selector next to GFS/IFS. Selecting one sets the timeline
+- [x] Submit form and a jobs panel (status, progress bar, log tail, cancel).
+- [x] Add completed WRF runs to the model selector next to GFS/IFS. Selecting one sets the timeline
       to the run's times and frames the 3D camera on its domain.
-- [ ] Show the domain outline in the 3D view.
+- [x] Show the domain outline in the 3D view.
+
+Done 2026-11-15 (Sonnet). Checked in the browser against the backend with a stand-in completed run built
+from the test fixtures (no real WRF run exists on this machine, and no Docker access), and with a real
+submit that was then cancelled. Notes:
+
+- A "WRF" button in the header opens a side panel with two tabs. **New run**: label, centre, GFS cycle
+  (the cycles from the last 8 days that are already published), length, grid spacing, points per side,
+  physics, and a summary line with the grid size, extent and the backend's run-time estimate. The yellow
+  box on the 2D map follows the form; click the map or drag its handle to move it. **Runs**: every job
+  with status, a progress bar, the first lines of an error, a log tail (polls while active), Cancel,
+  and "Open in 3D" for completed ones. The password is typed once per tab (sessionStorage) and sent in
+  the `X-WRF-Password` header.
+- Completed runs appear in the model selector after GFS and IFS. Selecting one (or "Open in 3D") sets the
+  timeline to the run's valid times, moves the pin to the domain centre and fits the camera
+  (`frame` prop on `WeatherGlobe`). The 3D view draws a yellow wireframe box around the domain
+  (`globe/layers/domain.ts`) and takes wind arrows and rain columns from the volume's own lat/lon fields.
+- A WRF run has no `/profile` endpoint, so the pinned-point panel and tooltip are read from the volume
+  column (`lib/profile-from-volume.ts`): surface values and a sounding by height. Lightning and rainbow
+  scores, CAPE and visibility are shown as "--" or explained, not invented.
+- Clouds and the heatmap texture still use the domain's bounding box, so they are rotated about 2° at
+  Delhi relative to the true Lambert grid. The O3 volumetric layer handles projected grids properly.
+- The Runs list polls every 5 s while a job is active, otherwise every 30 s.
+- Not verified: a real container run end to end, the panel on a phone, and the 3D picture of a real
+  (not fixture) WRF run.
+
 
 ## S9: remaining hardening and cleanup
 

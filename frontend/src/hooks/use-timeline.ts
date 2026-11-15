@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { timesQuery } from "@/lib/api";
-import type { ForecastModel } from "@/lib/api-types";
+import type { WrfRun } from "@/lib/api-types";
+import { isWrf, type Source } from "@/lib/sources";
 
 const WINDOW_HOURS = 24;
 
@@ -29,9 +30,27 @@ function localFallback(): Date[] {
 }
 
 /** The timeline for a model: its real valid times, not a hardcoded "now + 25 h". */
-export function useTimeline(model: ForecastModel): Timeline {
-  const q = useQuery(timesQuery(model));
+export function useTimeline(model: Source, run?: WrfRun): Timeline {
+  // A WRF run has no /times endpoint (its list of valid times arrives with /wrf/runs), and every
+  // time in it has a volume. The global models are never queried with "wrf:..." as their name.
+  const q = useQuery({ ...timesQuery(isWrf(model) ? "gfs" : model), enabled: !isWrf(model) });
+  const runTimes = run?.valid_times;
   return useMemo(() => {
+    if (isWrf(model)) {
+      const times = (runTimes ?? []).map((t) => new Date(t));
+      const step =
+        times.length > 1
+          ? Math.max(1, Math.round((times[1]!.getTime() - times[0]!.getTime()) / 3_600_000))
+          : 1;
+      return {
+        times: times.length ? times : localFallback(),
+        isFallback: times.length === 0,
+        stepHours: step,
+        initTime: run?.start_time ?? null,
+        volumeTimes: new Set(times.map((t) => t.toISOString())),
+        error: null,
+      };
+    }
     const all = (q.data?.valid_times ?? []).map((t) => new Date(t));
     if (all.length === 0) {
       return {
@@ -63,5 +82,5 @@ export function useTimeline(model: ForecastModel): Timeline {
       ),
       error: q.error,
     };
-  }, [q.data, q.error]);
+  }, [model, runTimes, run?.start_time, q.data, q.error]);
 }

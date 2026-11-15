@@ -154,7 +154,7 @@ export function PinnedProfilePanel({
 
             {/* Probability of Detection (PoD) Cards */}
             <div id="tour-pin-pod">
-              <PodCards pod={profile?.pod} />
+              <PodCards pod={profile?.pod} unavailable={model.startsWith("wrf")} />
             </div>
           </div>
 

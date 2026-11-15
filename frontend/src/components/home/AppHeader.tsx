@@ -1,4 +1,4 @@
-import { Compass, Map, Settings } from "lucide-react";
+import { Compass, Map, Settings, Wind } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LatLon } from "@/lib/api-types";
 
@@ -7,11 +7,15 @@ export function AppHeader({
   view,
   onReturnTo2D,
   onOpenSettings,
+  onOpenWrf,
+  wrfActive,
 }: {
   location: LatLon;
   view: "2d" | "3d";
   onReturnTo2D: () => void;
   onOpenSettings: () => void;
+  onOpenWrf: () => void;
+  wrfActive: boolean;
 }) {
   return (
     <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between p-4 sm:p-6 gap-4">
@@ -44,6 +48,17 @@ export function AppHeader({
             <span className="hidden sm:inline">Return to Map</span>
           </Button>
         )}
+
+        <button
+          id="tour-wrf-btn"
+          type="button"
+          onClick={onOpenWrf}
+          className={`glass-pill px-3 py-2 text-xs font-mono font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${wrfActive ? "text-primary" : "text-foreground hover:text-primary"}`}
+          title="Run and view WRF downscaling"
+        >
+          <Wind className="h-4 w-4 text-primary" />
+          <span className="hidden sm:inline">WRF</span>
+        </button>
 
         <button
           id="tour-settings-btn"

@@ -59,6 +59,8 @@ export interface LayerContext {
   sliceAxis: SliceAxis;
   showLightning: boolean;
   showRainbow: boolean;
+  /** Draw the outline of the data domain (WRF runs). */
+  showDomain: boolean;
 }
 
 /** One visual layer of the 3D scene. `build` and `update` are idempotent: they remove what the

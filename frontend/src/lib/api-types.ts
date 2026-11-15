@@ -80,6 +80,60 @@ export interface RainbowPod {
   direction_label: string;
 }
 
+export type WrfStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED" | "EXPIRED";
+
+export interface WrfLimits {
+  max_hours: number;
+  interval_hours: number;
+  dx_m: [number, number];
+  points_per_side: [number, number];
+  max_points: number;
+  max_active: number;
+  cycle_hours: number[];
+  max_age_days: number;
+}
+
+export interface WrfJob {
+  id: string;
+  label: string | null;
+  domain_id: string;
+  status: WrfStatus;
+  progress: number | null;
+  error_msg: string | null;
+  seed_model: string;
+  physics_suite: string;
+  init_time: string;
+  start_time: string;
+  end_time: string;
+  duration_h: number;
+  center_lat: number | null;
+  center_lon: number | null;
+  grid_dx_m: number | null;
+  e_we: number | null;
+  e_sn: number | null;
+  created: string | null;
+  started: string | null;
+  finished: string | null;
+}
+
+/** A completed run, selectable as a forecast source. */
+export interface WrfRun extends WrfJob {
+  valid_times: string[];
+  bbox: [number, number, number, number];
+}
+
+export interface WrfSubmit {
+  label?: string;
+  physics_suite: string;
+  center_lat: number;
+  center_lon: number;
+  grid_dx_m: number;
+  e_we: number;
+  e_sn: number;
+  start_time: string;
+  end_time: string;
+}
+
 export interface ProfileResponse {
   model: ForecastModel;
   lat: number;
@@ -89,7 +143,8 @@ export interface ProfileResponse {
   valid_time: string;
   nearest_grid: { lat: number; lon: number } | null;
   surface: SurfaceObs;
-  pod: { lightning: LightningPod; rainbow: RainbowPod };
+  /** Not available for WRF runs, which have no CAPE or solar-position scores. */
+  pod?: { lightning: LightningPod; rainbow: RainbowPod };
   sounding: SoundingPoint[];
 }
 

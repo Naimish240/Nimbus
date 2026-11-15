@@ -1,7 +1,22 @@
 import { Sparkles, Zap } from "lucide-react";
 import type { ProfileResponse } from "@/lib/api-types";
 
-export function PodCards({ pod }: { pod: ProfileResponse["pod"] | undefined }) {
+export function PodCards({
+  pod,
+  unavailable = false,
+}: {
+  pod: ProfileResponse["pod"] | undefined;
+  /** The source has no PoD scores (WRF runs). */
+  unavailable?: boolean;
+}) {
+  if (unavailable) {
+    return (
+      <p className="rounded-xl border border-white/15 bg-white/[0.07] p-3 font-mono text-[11px] text-muted-foreground">
+        Lightning and rainbow scores need CAPE and sun position from the global models; WRF runs do
+        not provide them.
+      </p>
+    );
+  }
   return (
     <div id="tour-pin-pod">
       {pod ? (

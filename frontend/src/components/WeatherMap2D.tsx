@@ -3,8 +3,14 @@ import type * as Leaflet from "leaflet";
 
 export type LatLon = { lat: number; lon: number };
 
+/** A WRF domain being planned: centre and size. Drawn as a box with a draggable centre. */
+export type DomainBox = { lat: number; lon: number; widthKm: number; heightKm: number };
+
 type Props = {
   center: LatLon;
+  /** When set, a click or a drag of the centre handle moves the domain instead of pinning a point. */
+  domain?: DomainBox | null;
+  onDomainMove?: (centre: LatLon) => void;
   selectedProfile?: LatLon | null;
   onDropPoint: (point: LatLon) => void;
   onMapClick: (point: LatLon) => void;
@@ -19,6 +25,8 @@ const OSM_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export default function WeatherMap2D({
   center,
+  domain,
+  onDomainMove,
   selectedProfile,
   onMapClick,
   registerResolver,
@@ -26,8 +34,12 @@ export default function WeatherMap2D({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Leaflet.Map | null>(null);
   const markerRef = useRef<Leaflet.Marker | null>(null);
+  const rectRef = useRef<Leaflet.Rectangle | null>(null);
+  const handleRef = useRef<Leaflet.Marker | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
+  const domainRef = useRef({ active: Boolean(domain), move: onDomainMove });
+  domainRef.current = { active: Boolean(domain), move: onDomainMove };
 
   useEffect(() => {
     let disposed = false;
@@ -56,7 +68,9 @@ export default function WeatherMap2D({
       }).addTo(map);
 
       map.on("click", (event: Leaflet.LeafletMouseEvent) => {
-        clickRef.current({ lat: event.latlng.lat, lon: event.latlng.lng });
+        const point = { lat: event.latlng.lat, lon: event.latlng.lng };
+        if (domainRef.current.active && domainRef.current.move) domainRef.current.move(point);
+        else clickRef.current(point);
       });
 
       if (registerResolver) {
@@ -88,6 +102,53 @@ export default function WeatherMap2D({
       mapRef.current.panTo([center.lat, center.lon], { animate: true, duration: 0.6 });
     }
   }, [center.lat, center.lon]);
+
+  // The WRF domain box and its drag handle.
+  useEffect(() => {
+    import("leaflet").then((mod) => {
+      const L = ("default" in mod ? mod.default : mod) as typeof Leaflet;
+      const map = mapRef.current;
+      if (!map) return;
+      rectRef.current?.remove();
+      handleRef.current?.remove();
+      rectRef.current = handleRef.current = null;
+      if (!domain) return;
+
+      const bounds = (lat: number, lon: number): Leaflet.LatLngBoundsExpression => {
+        const dLat = domain.heightKm / 2 / 110.574;
+        const dLon = domain.widthKm / 2 / (111.32 * Math.cos((lat * Math.PI) / 180));
+        return [
+          [lat - dLat, lon - dLon],
+          [lat + dLat, lon + dLon],
+        ];
+      };
+      const rect = L.rectangle(bounds(domain.lat, domain.lon), {
+        color: "#fbbf24",
+        weight: 2,
+        fillColor: "#fbbf24",
+        fillOpacity: 0.1,
+        interactive: false,
+      }).addTo(map);
+      const handle = L.marker([domain.lat, domain.lon], {
+        draggable: true,
+        icon: L.divIcon({
+          html: '<div style="width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:9999px;background:#fbbf24;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:move"></div>',
+          className: "wrf-domain-handle",
+          iconSize: [0, 0],
+        }),
+      }).addTo(map);
+      handle.on("drag", () => {
+        const p = handle.getLatLng();
+        rect.setBounds(bounds(p.lat, p.lng) as Leaflet.LatLngBoundsLiteral);
+      });
+      handle.on("dragend", () => {
+        const p = handle.getLatLng();
+        domainRef.current.move?.({ lat: p.lat, lon: p.lng });
+      });
+      rectRef.current = rect;
+      handleRef.current = handle;
+    });
+  }, [domain?.lat, domain?.lon, domain?.widthKm, domain?.heightKm, Boolean(domain)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Update pinned marker on selectedProfile
   useEffect(() => {

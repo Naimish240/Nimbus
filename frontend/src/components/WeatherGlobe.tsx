@@ -25,6 +25,10 @@ type Props = {
   /** Vertical exaggeration of terrain and of every layer's heights. */
   exaggeration?: number;
   sliceAxis?: SliceAxis;
+  /** Outline the data domain (for WRF runs). */
+  showDomain?: boolean;
+  /** Fit the camera to this distance when `nonce` changes (a new WRF domain). */
+  frame?: { range: number; nonce: number } | null;
   /** 3D volume and surface fields to draw; layers that need data that is missing draw nothing. */
   data: SceneData;
   pointWeather?: ProfileResponse | null | undefined;
@@ -65,6 +69,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     heatmapIntensity = 0.6,
     exaggeration = 8,
     sliceAxis = "we",
+    showDomain = false,
+    frame = null,
     data,
     pointWeather,
     currentTime,
@@ -111,6 +117,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     heatmapIntensity,
     exaggeration,
     sliceAxis,
+    showDomain,
     showLightning: lightningActive,
     showRainbow: rainbowActive,
     onFeature,
@@ -124,6 +131,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     heatmapIntensity,
     exaggeration,
     sliceAxis,
+    showDomain,
     showLightning: lightningActive,
     showRainbow: rainbowActive,
     onFeature,
@@ -165,6 +173,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       heatmapIntensity: l.heatmapIntensity,
       exaggeration: l.exaggeration,
       sliceAxis: l.sliceAxis,
+      showDomain: l.showDomain,
       showLightning: l.showLightning,
       showRainbow: l.showRainbow,
     };
@@ -217,7 +226,14 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     data,
     exaggeration,
     sliceAxis,
+    showDomain,
   ]);
+
+  useEffect(() => {
+    if (!frame) return;
+    cameraState.current.range = Math.max(MIN_ZOOM_M, Math.min(MAX_ZOOM_M, frame.range));
+    updateCameraLock();
+  }, [frame, updateCameraLock]);
 
   useEffect(() => {
     layers.heatmap.setAlpha(heatmapIntensity);
