@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import type * as Leaflet from "leaflet";
+// Bundled, so the map renders without reaching a CDN (the Android app may be offline).
+import "leaflet/dist/leaflet.css";
 
 export type LatLon = { lat: number; lon: number };
 

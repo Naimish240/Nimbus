@@ -215,3 +215,19 @@ Nimbus includes Capacitor for native Android deployment. To build the Android ap
    ```
 
 *(Note: Ensure you have Android Studio installed and configured on your system.)*
+
+### Debug and release builds
+
+- **Debug builds** (the default in Android Studio) allow cleartext HTTP and user-installed certificate
+  authorities (`android/app/src/debug/res/xml/network_security_config.xml`), and Chrome remote debugging,
+  so the app can talk to a LAN server such as `http://192.168.1.4:8000`.
+- **Release builds** allow HTTPS only and system certificate authorities only, and have WebView
+  debugging off. For a build you hand to anyone else, also restrict navigation to your server host:
+  ```bash
+  cd frontend
+  CAP_RELEASE=1 VITE_API_URL=https://your-server.example.com npm run build
+  CAP_RELEASE=1 VITE_API_URL=https://your-server.example.com npx cap sync android
+  ```
+  Note this serves the app from `https://localhost` instead of `http://localhost`, so the app's saved
+  settings (such as a custom API URL) start empty, and the server's `ALLOWED_ORIGINS` must accept
+  `https://localhost` (it does by default).

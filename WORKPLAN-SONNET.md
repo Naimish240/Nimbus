@@ -172,6 +172,8 @@ Done 2026-11-15 (Sonnet). Notes:
 - Removed: random clouds, rain streaks, the 68% / 12.4 km / 15% defaults, the nearest-grid fallback and
   the radial-blob heatmaps. The tooltip shows "--" for values the forecast lacks. Bolts and rainbow
   are kept but labelled as illustrations.
+  **Superseded 2026-11-15:** lightning and the rainbow are core features and are now drawn from the
+  volume, with scores for WRF too. See "Product requirements" in [WORKPLAN.md](WORKPLAN.md).
 - `WeatherMap2D` lost its unused props. The wind legend and ramps no longer disagree with the data.
 - Checked on real data: the layer builders against a cached volume (arrow heights, slice cells around the
   cloudiest column, ramps), and in the browser: volume fetch, cloud sheets, wind arrows, legend, slice
@@ -255,6 +257,13 @@ Also:
 - [ ] Record the server's cores, RAM, and free disk in WORKPLAN.md.
 
 Done when: a commit to `main` shows up on the server without touching Portainer by hand.
+
+**Skipped 2026-11-15 by decision**: the user deploys to Portainer by hand, so the CI workflow, registry,
+and webhook/Watchtower auto-update were not built. What exists for a manual deploy: the backend compose
+file now has the settings the stack needs (`WRF_RUN_PASSWORD` required, `TRUSTED_PROXIES`, `HOST_DATA_DIR`,
+`WRF_*`) and the Docker socket proxy (see S9). Still open if they want it later: a root stack file with
+`image:` references, an nginx `try_files` fallback for the frontend image, and `VITE_API_URL` as a build arg.
+
 
 ## S7: real orchestrator
 
@@ -357,17 +366,97 @@ submit that was then cancelled. Notes:
 
 Needs: S7. Do before enabling WRF on the public server.
 
-- [ ] The backend container mounts `/var/run/docker.sock`, which is root on the host for anyone who
+- [x] The backend container mounts `/var/run/docker.sock`, which is root on the host for anyone who
       compromises the API. Put a socket proxy (for example `tecnativa/docker-socket-proxy`, limited to
       container create/start/stop/logs and image pull) between the backend and the daemon, and keep
       the WRF routes off the public hostname if possible.
-- [ ] Tests: namelist generation (golden files), the grid endpoints against one small GRIB fixture.
-- [ ] Bundle Cesium and the Leaflet CSS instead of loading them from CDNs at runtime. The APK
+- [x] Tests: namelist generation (golden files), the grid endpoints against one small GRIB fixture.
+- [x] Bundle Cesium and the Leaflet CSS instead of loading them from CDNs at runtime. The APK
       shows no map without internet access to those CDNs.
-- [ ] PWA manifest: icons point to `../icons/`, outside `public/` and not shipped; they are declared
+- [x] PWA manifest: icons point to `../icons/`, outside `public/` and not shipped; they are declared
       `image/png` but are WebP; `name`, `start_url`, and `display` are missing.
 - [ ] 44 of the generated `components/ui/*` files are imported nowhere. Delete them along with their
       Radix dependencies (and `recharts`, `react-hook-form`, `zod`, `react-leaflet` if also unused).
 - [ ] `/settings` only redirects to `/?settings=true`. Keep one of the two.
-- [ ] Android: cleartext traffic is allowed globally, user-installed CAs are trusted, and
+- [x] Android: cleartext traffic is allowed globally, user-installed CAs are trusted, and
       `allowNavigation` is `*`. Restrict to the server's HTTPS host for a build handed to anyone else.
+
+
+## S10: lightning and rainbow you can see
+
+Needs: S4. Unblocks: O5. Read "Product requirements" in [WORKPLAN.md](WORKPLAN.md) first.
+
+The owner's direction (2026-11-15): these two must be **visual**. When the score (PoD) is good, show
+somewhat random lightning strokes across the region and a rainbow that looks like a rainbow. The
+score decides *whether* and *how much*; it does not have to decide exactly *where*. The owner liked
+the lightning as it was before the 2026-11-15 rewrite and has not seen the rewrite.
+
+State of the code: the working tree has an uncommitted rewrite of
+[effects.ts](frontend/src/components/globe/layers/effects.ts) that draws at most 16 bolts at
+computed columns and a small, physically sized bow (about 35 px wide at the default zoom). That
+rendering is what this step replaces. The old lightning is in git:
+`git show c49b061:frontend/src/components/globe/layers/effects.ts`. Keep
+[phenomena.ts](frontend/src/lib/phenomena.ts) and [sun.ts](frontend/src/lib/sun.ts): they supply the
+scores (including for WRF runs) and the sun direction.
+
+Lightning:
+
+- [ ] Bring back the old look and feel from `c49b061`: jagged cloud-to-ground strokes scattered at
+      random, pale blue, flashing briefly with random brightness. Show it to the owner next to the
+      current version before deleting either.
+- [ ] Trigger on a good score, not on exact columns. Use the per-column lightning score from
+      `phenomena.ts` (or the pin's score where there is no volume). Where the score is 40% or more,
+      scatter strokes at random inside that area; more strokes and faster flashing as the score
+      rises (about 6 strokes at 40%, 20 or more at 80%).
+- [ ] Re-roll positions every few seconds so strokes move around the stormy area instead of
+      repeating at fixed spots.
+- [ ] Scale strokes to the scene: start at the cloud layer above the spot (or 3–5 km if there is
+      none), end at the terrain, heights multiplied by the vertical exaggeration, sideways wander
+      scaled with the stroke so it is visible at the default 400 km view.
+- [ ] Keep the "3D Bolts" button: on forces strokes around the pin even with a low score, off
+      hides them. Reset the override when the pin or the time changes, so hiding once does not
+      hide every later storm.
+- [ ] One draw path for all strokes (one primitive with per-stroke flash), not hundreds of
+      entities with callbacks.
+
+Rainbow (first version):
+
+- [ ] Show it when the pin's rainbow score is 40% or more (sun between 0° and 42°, rain, broken
+      cloud), and on the "3D Rainbow" button.
+- [ ] Make it large and obvious: a full semicircular arc in the direction opposite the sun, sized
+      to the view (about a third of the camera range across, re-sized when the camera zooms), not
+      to the true distance of the rain.
+- [ ] Make it look like a rainbow: smooth red-to-violet gradient with red outside, soft edges,
+      fading toward the ground, a fainter secondary bow outside it, and a slightly brighter sky
+      inside the arc. No hard-edged lines.
+- [ ] Do not stretch it with the vertical exaggeration (it must stay circular).
+
+Shared:
+
+- [ ] Replace the two status lines in the pin tooltip with one short line each that says why the
+      effect is on ("storm score 62%", "rain opposite a low sun"). No disclaimers.
+- [ ] Vitest: stroke count versus score, strokes stay inside the scored area, arc direction equals
+      the antisolar azimuth.
+
+Done when: with a stormy volume loaded, strokes flicker across the stormy area in the default view
+without touching any control; with a qualifying sun and rain, a rainbow is the first thing you
+notice; and the owner has seen both and approved them. Test with a synthetic storm (the cached
+Delhi November data is dry and will show nothing on its own).
+
+Progress 2026-11-15 (Sonnet), partly done:
+
+- Done: Docker socket proxy in `backend/docker-compose.yml` (**not run against a daemon**; the
+  `POST`/`DELETE` filter needs a first-deploy check, see `backend/wrf/README.md`); golden namelist tests
+  (the O1 run's namelists) and grid/profile endpoint tests on a real GFS fixture; frontend vitest suite
+  (40 tests, `npm test`) with real GFS and WRF volume fixtures, which found and fixed a duplicate point
+  in `gridOutline`; Leaflet CSS bundled (the CDN link is gone); PWA manifest fixed (icons now in
+  `public/icons`, real PNGs, `name`, `start_url`, `display`); Android release builds are HTTPS-only with
+  system CAs only and WebView debugging off, debug builds keep cleartext and user CAs
+  (`CAP_RELEASE=1` also restricts navigation, see README); OSM buildings are back via the Ion token.
+- **Held on purpose**: deleting the unused `components/ui/*` files and their dependencies, and removing
+  the `/settings` route. The user wants the menus left as they are until they say what to change, so
+  nothing was removed or restructured.
+- **Not done**: bundling Cesium from npm. Deferred until the O3 shader testing is finished and the
+  camera restore (done by the Opus session) has landed, because it swaps the Cesium build under both.
+  Google Fonts are also still loaded from the network (system fonts are the fallback).
+

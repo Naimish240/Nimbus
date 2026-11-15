@@ -14,6 +14,8 @@ services:
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
       # WRF runs start sibling containers, so the Docker daemon must be told where the data
       # directory is ON THE HOST (an absolute path, or the name of a volume mounted at /app/data).
+      # The Docker API is reached through the socket proxy below, never through the raw socket.
+      - DOCKER_HOST=tcp://docker-proxy:2375
       - HOST_DATA_DIR=${HOST_DATA_DIR:-}
       - WRF_IMAGE=${WRF_IMAGE:-ncar/iwrf:20241203}
       - WRF_NPROCS=${WRF_NPROCS:-4}
@@ -25,14 +27,49 @@ services:
       - ./data:/app/data
       - ./logs:/app/logs
       - nimbus_db:/app/db
-      # Mount Docker socket so orchestrator can launch WRF simulation containers
-      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - docker-proxy
+    networks:
+      - default
+      - docker_api
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 15s
+
+  # Only what the WRF orchestrator needs: create/start/kill/remove/inspect/log containers and pull
+  # an image. It cannot touch volumes, networks, swarm, exec, or the daemon's own settings, so a
+  # compromised API no longer means root on the host.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: nimbus-docker-proxy
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1
+      - IMAGES=1
+      - POST=1
+      - DELETE=1
+      # everything else stays at the proxy's default of 0 (denied)
+      - EXEC=0
+      - VOLUMES=0
+      - NETWORKS=0
+      - SERVICES=0
+      - SWARM=0
+      - SECRETS=0
+      - INFO=0
+      - AUTH=0
+      - BUILD=0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker_api
+
+networks:
+  # internal: no route to the outside, so only the backend can reach the proxy
+  docker_api:
+    internal: true
 
 volumes:
   nimbus_db:

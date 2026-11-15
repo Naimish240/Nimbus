@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Release builds: HTTPS only, system certificate authorities only. Debug builds override this file
+     (android/app/src/debug/res/xml/) to allow cleartext and user-installed CAs for LAN testing. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
 </network-security-config>
-

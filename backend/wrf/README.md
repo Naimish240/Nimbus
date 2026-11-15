@@ -83,3 +83,17 @@ Fixtures for post-processing tests are kept outside git (they are 88 MB) in
 Restarting the backend is safe: `recover_jobs()` re-attaches to a container that is still running,
 fails a run whose container is gone, and re-queues jobs that had not started. The newest
 `WRF_KEEP_RUNS` finished runs keep their files; older ones are deleted and shown as `EXPIRED`.
+
+## Deploying: Docker access and what to expose
+
+The backend starts WRF containers through the Docker API. `backend/docker-compose.yml` does not mount
+`/var/run/docker.sock` into the backend; it mounts it into a `tecnativa/docker-socket-proxy` that allows
+only container and image calls, and the backend reaches it over an internal network
+(`DOCKER_HOST=tcp://docker-proxy:2375`). The proxy's method filter (`POST=1`, `DELETE=1`) was written from
+its documentation and **has not been run against a daemon**: on first deploy, submit a short run and check
+that the container is created, started, killed on cancel, and removed. If removal fails you will see
+"Could not remove container" in the backend log and leftover `nimbus-wrf-*` containers.
+
+If your reverse proxy serves the public hostname, forward only what the public needs: `/forecasts`,
+`/volume`, `/wrf/limits`, `/wrf/estimate`, `/wrf/jobs` (GET), `/wrf/runs`, `/wrf/domains`. Keep
+`POST /wrf/submit` and `POST /wrf/jobs/*/cancel` on your own network, as well as the password.
