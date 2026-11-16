@@ -1,5 +1,10 @@
 import os
 import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from utils.http_download import download  # noqa: E402
+
+import sys
 import datetime
 import urllib.request
 import urllib.error
@@ -41,7 +46,7 @@ def get_gfs_cycle():
             try:
                 # If we can read this without a 404, the cycle exists
                 req = urllib.request.Request(test_url, method="HEAD")
-                urllib.request.urlopen(req)
+                urllib.request.urlopen(req, timeout=30)
                 print(f"Found latest available GFS cycle: {date_str} {cycle}z")
                 return date_str, cycle
             except urllib.error.HTTPError as e:
@@ -133,7 +138,7 @@ def fetch_gfs_hour(date_str, cycle, hour):
     tmp = out_file + ".part"
     print(f"Downloading {url}...")
     try:
-        urllib.request.urlretrieve(url, tmp)
+        download(url, tmp)  # timeout + retries
         with open(tmp, "rb") as f:
             if f.read(4) != b"GRIB":
                 raise RuntimeError("response is not GRIB")
@@ -196,7 +201,7 @@ def fetch_gfs_volume_hour(date_str, cycle, hour):
     os.makedirs(os.path.dirname(out_file), exist_ok=True)
     tmp = out_file + ".part"
     try:
-        urllib.request.urlretrieve(url, tmp)
+        download(url, tmp)  # timeout + retries
         with open(tmp, "rb") as f:
             if f.read(4) != b"GRIB":
                 raise RuntimeError("response is not GRIB")

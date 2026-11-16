@@ -2,6 +2,7 @@ import logging
 import glob
 import os
 import threading
+import time
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -36,11 +37,20 @@ def run_ifs_download():
         logger.error(f"Error during scheduled IFS download: {e}", exc_info=True)
 
 
+# A missed run (laptop asleep, server restarted) still runs if it is at most this late.
+MISFIRE_GRACE_S = 6 * 3600
+# On startup, data older than this is refreshed even if the directory is not empty.
+STALE_AFTER_S = 30 * 3600
+
+
 def _is_data_dir_empty(path: str) -> bool:
-    """Return True if *path* doesn't exist or contains no .grib2 files."""
+    """Return True if *path* has no .grib2 files, or only ones older than STALE_AFTER_S."""
     if not os.path.isdir(path):
         return True
-    return len(glob.glob(os.path.join(path, "*.grib2"))) == 0
+    files = glob.glob(os.path.join(path, "*.grib2"))
+    if not files:
+        return True
+    return time.time() - max(os.path.getmtime(f) for f in files) > STALE_AFTER_S
 
 
 def _bootstrap_downloads():
@@ -56,11 +66,11 @@ def _bootstrap_downloads():
         return
 
     if need_gfs:
-        logger.info("Bootstrap: GFS data directory is empty — triggering initial download in background.")
+        logger.info("Bootstrap: GFS data is missing or stale — triggering a download in background.")
         threading.Thread(target=run_gfs_download, name="gfs-bootstrap", daemon=True).start()
 
     if need_ifs:
-        logger.info("Bootstrap: IFS data directory is empty — triggering initial download in background.")
+        logger.info("Bootstrap: IFS data is missing or stale — triggering a download in background.")
         threading.Thread(target=run_ifs_download, name="ifs-bootstrap", daemon=True).start()
 
 
@@ -73,6 +83,8 @@ def start_scheduler():
         id="gfs_download_job",
         name="Download GFS Forecasts (2h post-release)",
         replace_existing=True,
+        misfire_grace_time=MISFIRE_GRACE_S,
+        coalesce=True,
     )
 
     # IFS: 1 time/day at 09:35 UTC (2 hours post-dissemination)
@@ -82,6 +94,8 @@ def start_scheduler():
         id="ifs_download_job",
         name="Download IFS Forecasts (2h post-release)",
         replace_existing=True,
+        misfire_grace_time=MISFIRE_GRACE_S,
+        coalesce=True,
     )
 
     scheduler.start()

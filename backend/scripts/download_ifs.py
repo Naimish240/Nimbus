@@ -9,6 +9,11 @@ Steps available (for 00z/12z): 0–144 every 3h, then 150–240 every 6h
 """
 
 import os
+import sys
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from utils.http_download import download  # noqa: E402
+
 import datetime
 import time
 import glob
@@ -49,7 +54,7 @@ def get_ifs_cycle():
             test_url = f"{BASE_URL}/{date_str}/{cycle}z/ifs/0p25/oper/{date_str}{cycle}0000-0h-oper-fc.grib2"
             try:
                 req = urllib.request.Request(test_url, method="HEAD")
-                urllib.request.urlopen(req)
+                urllib.request.urlopen(req, timeout=30)
                 return date_str, cycle
             except urllib.error.HTTPError:
                 pass
@@ -105,7 +110,7 @@ def fetch_ifs_step(date_str, cycle, step):
     print(f"  Downloading {file_name} ...")
     tmp = out_file + ".part"  # renamed only when whole, so a partial file is never read
     try:
-        urllib.request.urlretrieve(url, tmp)
+        download(url, tmp)  # timeout + retries
         with open(tmp, "rb") as f:
             if f.read(4) != b"GRIB":
                 raise RuntimeError("response is not GRIB")
