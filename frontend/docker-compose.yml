@@ -3,8 +3,14 @@ services:
     build:
       context: .
       args:
-        # Where the web app calls the API (baked in at build time).
-        - VITE_API_URL=${VITE_API_URL:-https://nimbus-server.wayhike.com}
+        # Where the website calls the API. Its own name on purpose: a VITE_API_URL in a .env
+        # copied from .env.example (http://localhost:8000, for local development) must not
+        # end up in the public site.
+        - VITE_API_URL=${NIMBUS_API_URL:-https://nimbus-server.wayhike.com}
+        # From the .env next to this file, if you have one (all optional).
+        - VITE_CESIUM_ION_TOKEN=${VITE_CESIUM_ION_TOKEN:-}
+        - VITE_IMAGERY_URL=${VITE_IMAGERY_URL:-}
+        - VITE_TERRAIN_URL=${VITE_TERRAIN_URL:-}
     ports:
       - "3050:80"
     restart: unless-stopped

@@ -8,10 +8,16 @@ COPY scripts ./scripts
 RUN npm ci
 
 COPY . .
-# The API address is baked into the bundle at build time.
+# Vite bakes these into the bundle at build time (.env is not copied into the image).
 ARG VITE_API_URL=https://nimbus-server.wayhike.com
-ENV VITE_API_URL=${VITE_API_URL}
-RUN npm run build
+ARG VITE_CESIUM_ION_TOKEN=
+ARG VITE_IMAGERY_URL=
+ARG VITE_TERRAIN_URL=
+RUN VITE_API_URL="$VITE_API_URL" \
+    VITE_CESIUM_ION_TOKEN="$VITE_CESIUM_ION_TOKEN" \
+    VITE_IMAGERY_URL="$VITE_IMAGERY_URL" \
+    VITE_TERRAIN_URL="$VITE_TERRAIN_URL" \
+    npm run build
 
 
 FROM nginx:alpine
