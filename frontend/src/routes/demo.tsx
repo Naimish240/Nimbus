@@ -167,8 +167,9 @@ function DemoScreen() {
       setLoading(true);
       setError(null);
       try {
-        const file =
-          fixtureType === "gfs" ? "/fixtures/gfs_f004.nvol.gz" : "/fixtures/wrf_03z.nvol.gz";
+        // Gzipped volumes, named .nvolz rather than .nvol.gz: the Android build unpacks .gz
+        // assets and drops the extension, so a .gz path would not exist in the app.
+        const file = fixtureType === "gfs" ? "/fixtures/gfs_f004.nvolz" : "/fixtures/wrf_03z.nvolz";
         const res = await fetch(file);
         if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to load ${file}`);
         const buf = await res.arrayBuffer();
