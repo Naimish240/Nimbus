@@ -436,11 +436,6 @@ function AtmosphericFinder() {
       <div className="atmosphere-vignette pointer-events-none absolute inset-0" />
 
       <AppHeader
-        onOpenWrf={() => {
-          setForecastOpen(false);
-          setWrfOpen((o) => !o);
-        }}
-        wrfActive={wrfOpen}
         onOpenForecast={() => {
           setWrfOpen(false);
           setForecastOpen((o) => !o);
@@ -545,6 +540,10 @@ function AtmosphericFinder() {
       <SettingsModal
         open={settingsOpen}
         onClose={handleCloseSettings}
+        onOpenWrf={() => {
+          setForecastOpen(false);
+          setWrfOpen(true);
+        }}
         onStartTour={() => {
           handleCloseSettings();
           handleRunTour();

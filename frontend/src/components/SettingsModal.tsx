@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   Compass,
   X,
@@ -13,6 +14,9 @@ import {
   Loader2,
   RefreshCw,
   Activity,
+  ChevronRight,
+  Wind,
+  Zap,
 } from "lucide-react";
 import { getApiBaseUrl, setApiBaseUrl, resetApiBaseUrl } from "@/lib/config";
 
@@ -20,6 +24,8 @@ export interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   onStartTour?: () => void;
+  /** Opens the WRF panel (run and view downscaling) on the main screen. */
+  onOpenWrf?: () => void;
   forecastModel?: string;
   onForecastModelChange?: (model: string) => void;
 }
@@ -28,6 +34,7 @@ export function SettingsModal({
   open,
   onClose,
   onStartTour,
+  onOpenWrf,
   forecastModel = "gfs",
   onForecastModelChange,
 }: SettingsModalProps) {
@@ -263,6 +270,53 @@ export function SettingsModal({
               </button>
             </div>
           )}
+
+          {/* Tools: the 3D effects demo and WRF downscaling */}
+          <div className="p-4 sm:p-5 rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg space-y-2.5">
+            <div className="flex items-center gap-2 border-b border-white/10 pb-2">
+              <Activity className="h-4 w-4 text-primary" />
+              <h3 className="text-xs sm:text-sm font-bold font-mono tracking-wide uppercase text-foreground">
+                Tools
+              </h3>
+            </div>
+            <Link
+              to="/demo"
+              onClick={onClose}
+              className="flex items-center gap-3 rounded-xl border border-yellow-400/30 bg-yellow-500/10 p-3 transition-colors hover:bg-yellow-500/20"
+            >
+              <Zap className="h-5 w-5 shrink-0 text-yellow-300" />
+              <span className="min-w-0 flex-1">
+                <span className="block font-mono text-xs font-bold text-yellow-200">
+                  3D Effects Demo
+                </span>
+                <span className="block text-[11px] text-muted-foreground">
+                  Rain, snow, fog, lightning and the rainbow, with the sun at any time of day.
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+            </Link>
+            {onOpenWrf && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWrf();
+                }}
+                className="flex w-full items-center gap-3 rounded-xl border border-primary/30 bg-primary/10 p-3 text-left transition-colors hover:bg-primary/20"
+              >
+                <Wind className="h-5 w-5 shrink-0 text-primary" />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-mono text-xs font-bold text-foreground">
+                    WRF Downscaling
+                  </span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    The daily ~2 km forecast, its location, and run status and logs.
+                  </span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </button>
+            )}
+          </div>
 
           {/* User Preferences Card */}
           <div className="p-4 sm:p-5 rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg space-y-3.5">

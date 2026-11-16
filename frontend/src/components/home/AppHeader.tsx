@@ -1,4 +1,4 @@
-import { CloudSun, Compass, Map, Settings, Wind } from "lucide-react";
+import { CloudSun, Compass, Map, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LatLon } from "@/lib/api-types";
 
@@ -7,8 +7,6 @@ export function AppHeader({
   view,
   onReturnTo2D,
   onOpenSettings,
-  onOpenWrf,
-  wrfActive,
   onOpenForecast,
   forecastActive,
   source,
@@ -19,8 +17,6 @@ export function AppHeader({
   view: "2d" | "3d";
   onReturnTo2D: () => void;
   onOpenSettings: () => void;
-  onOpenWrf: () => void;
-  wrfActive: boolean;
   onOpenForecast: () => void;
   forecastActive: boolean;
 }) {
@@ -52,18 +48,8 @@ export function AppHeader({
         </div>
       </div>
 
-      {/* Header Right Actions: Return to 2D Map (in 3D mode) & Settings */}
+      {/* Header right: Return to Map (3D), Forecast, Settings (3D demo and WRF are in Settings) */}
       <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-        {/* 3D Lightning & Rainbow Demo Screen (a test page; not on phones, where space is short) */}
-        <a
-          href="/demo"
-          className="glass-pill hidden px-3 py-2 text-xs font-mono font-medium transition-colors sm:flex items-center gap-1.5 cursor-pointer text-yellow-300 hover:text-yellow-100 border border-yellow-400/30 bg-yellow-500/10"
-          title="Interactive 3D Lightning & Rainbow Demo Screen"
-        >
-          <span>⚡🌈</span>
-          <span className="hidden sm:inline">3D Demo</span>
-        </a>
-
         {view === "3d" && (
           <Button
             id="tour-return-2d-btn"
@@ -86,17 +72,6 @@ export function AppHeader({
         >
           <CloudSun className="h-4 w-4 text-primary" />
           <span className="hidden sm:inline">Forecast</span>
-        </button>
-
-        <button
-          id="tour-wrf-btn"
-          type="button"
-          onClick={onOpenWrf}
-          className={`glass-pill px-3 py-2 text-xs font-mono font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${wrfActive ? "text-primary" : "text-foreground hover:text-primary"}`}
-          title="Run and view WRF downscaling"
-        >
-          <Wind className="h-4 w-4 text-primary" />
-          <span className="hidden sm:inline">WRF</span>
         </button>
 
         <button
