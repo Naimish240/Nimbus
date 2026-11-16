@@ -9,6 +9,7 @@ import datetime
 import urllib.request
 import urllib.error
 import time
+import threading
 import glob
 
 # Constants
@@ -238,34 +239,123 @@ def fetch_gfs_volume_hour(date_str, cycle, hour, bbox=None, out_file=None, raise
         return None
 
 
-def process_gfs():
-    date_str, cycle = get_gfs_cycle()
+# --- Listener: the 00Z cycle as soon as NOMADS publishes it --------------------------------
+# The app shows one forecast a day, from the 00Z GFS run. The scheduler calls poll_gfs() every
+# few minutes: it fetches whatever hours of the newest 00Z cycle are published (NOMADS adds them
+# one by one from about 3.5 h after 00Z), and once all 49 are on disk it marks the cycle complete
+# and deletes the previous cycles' files. Until then the API keeps serving the previous complete
+# cycle (forecast_files.latest_cycle prefers complete ones), so there is never a gap.
+GFS_CYCLE = "00"
+HOURS = list(range(0, 49))
+FIRST_HOUR_AFTER_H = 3.25   # earliest time after 00Z worth asking NOMADS for f000
+_poll_lock = threading.Lock()
+
+
+def target_cycle(now=None):
+    """(YYYYMMDD, "00") of the newest 00Z cycle that may be on NOMADS by now."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    cyc = now.replace(hour=int(GFS_CYCLE), minute=0, second=0, microsecond=0)
+    if (now - cyc).total_seconds() < FIRST_HOUR_AFTER_H * 3600:
+        cyc -= datetime.timedelta(days=1)
+    return cyc.strftime("%Y%m%d"), GFS_CYCLE
+
+
+def _stamp(date_str, cycle):
+    return f"{date_str}{cycle}"
+
+
+def cycle_complete(date_str, cycle):
+    return os.path.exists(os.path.join(DATA_DIR, "GFS", f".complete_{_stamp(date_str, cycle)}"))
+
+
+def hour_published(date_str, cycle, hour):
+    url = (f"{NOMADS_BASE}?file=gfs.t{cycle}z.pgrb2.0p25.f{hour:03d}"
+           f"&dir=%2Fgfs.{date_str}%2F{cycle}%2Fatmos")
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30)
+        return True
+    except Exception:  # noqa: BLE001 - 404 (not yet) or a network error: try again next poll
+        return False
+
+
+def delete_cycles_before(keep_stamp):
+    """Delete every GFS file of cycles older than keep_stamp (YYYYMMDDHH): GRIB hours, regional
+    volumes, on-demand volume boxes, point cubes, processed volumes and markers."""
+    import re
+    import shutil
+
+    gfs = os.path.join(DATA_DIR, "GFS")
+    file_re = re.compile(r"^(?:gfs|gfsvol)_(\d{8})_t(\d{2})z_f\d{3}\.grib2")
+    removed = 0
+    for f in glob.glob(os.path.join(gfs, "*.grib2*")):
+        m = file_re.match(os.path.basename(f))
+        if m and m.group(1) + m.group(2) < keep_stamp:
+            os.remove(f)
+            removed += 1
+    for f in glob.glob(os.path.join(gfs, ".complete_*")):
+        if os.path.basename(f)[len(".complete_"):] < keep_stamp:
+            os.remove(f)
+    for parent in (os.path.join(gfs, "points"), os.path.join(gfs, "ondemand"),
+                   os.path.join(DATA_DIR, "volume_cache", "gfs")):
+        for d in glob.glob(os.path.join(parent, "*")):
+            name = os.path.basename(d)
+            if len(name) == 10 and name.isdigit() and name < keep_stamp:
+                shutil.rmtree(d, ignore_errors=True)
+                removed += 1
+    if removed:
+        print(f"Deleted {removed} GFS files/folders of cycles before {keep_stamp}")
+
+
+def process_gfs(date_str=None, cycle=None):
+    """Fetch every published hour of a cycle (default: the newest 00Z one) that is not on disk
+    yet. Returns True when the cycle is complete."""
+    if date_str is None:
+        date_str, cycle = target_cycle()
+    stamp = _stamp(date_str, cycle)
+    if cycle_complete(date_str, cycle):
+        delete_cycles_before(stamp)
+        return True
     print(f"Processing GFS for {date_str} {cycle}z")
-    
-    grib_files = []
-    # Fetch hourly forecast up to +48h
-    for h in range(0, 49, 1):
+    have = 0
+    for h in HOURS:
         f = fetch_gfs_hour(date_str, cycle, h)
-        if f:
-            grib_files.append(f)
-            time.sleep(2) # Be nice to NOAA
-            if fetch_gfs_volume_hour(date_str, cycle, h):
-                time.sleep(1)
-    
-    if not grib_files:
-        print("Failed to download any GFS files.")
-        return
-        
-    print(f"Successfully downloaded {len(grib_files)} GRIB2 files into data/GFS/")
-    # Mark the cycle complete only when every hour is on disk. The API prefers complete cycles.
-    if len(grib_files) == 49:
-        marker = os.path.join(DATA_DIR, "GFS", f".complete_{date_str}{cycle}")
-        open(marker, "w").close()
-        print(f"Cycle {date_str} {cycle}z complete.")
-    else:
-        print(f"Cycle {date_str} {cycle}z incomplete ({len(grib_files)}/49 hours); not marked complete.")
+        if not f:
+            # Hours are published in order: the rest are not out yet. The next poll continues.
+            print(f"GFS {date_str} {cycle}z: f{h:03d} not available yet ({have}/{len(HOURS)} hours on disk)")
+            return False
+        have += 1
+        if fetch_gfs_volume_hour(date_str, cycle, h):
+            time.sleep(1)
+    marker = os.path.join(DATA_DIR, "GFS", f".complete_{stamp}")
+    open(marker, "w").close()
+    print(f"Cycle {date_str} {cycle}z complete.")
+    delete_cycles_before(stamp)
+    return True
+
+
+def poll_gfs(now=None):
+    """One listener tick: download the newest 00Z cycle's new hours if it has been published.
+    Cheap when there is nothing to do (one HEAD request, or none once the cycle is complete)."""
+    if not _poll_lock.acquire(blocking=False):
+        return  # a tick is already downloading
+    try:
+        setup()
+        date_str, cycle = target_cycle(now)
+        if cycle_complete(date_str, cycle):
+            delete_cycles_before(_stamp(date_str, cycle))
+            return
+        if not hour_published(date_str, cycle, 0):
+            # Not out yet (NOMADS is late): make sure the day before is complete meanwhile.
+            prev = (datetime.datetime.strptime(date_str, "%Y%m%d") - datetime.timedelta(days=1)).strftime("%Y%m%d")
+            if not cycle_complete(prev, cycle):
+                process_gfs(prev, cycle)
+            return
+        process_gfs(date_str, cycle)
+    finally:
+        _poll_lock.release()
+
 
 if __name__ == "__main__":
     setup()
     cleanup_old_files()
-    process_gfs()
+    poll_gfs()

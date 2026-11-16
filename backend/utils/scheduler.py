@@ -5,6 +5,7 @@ import threading
 import time
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from utils.logger import get_module_logger
 import scripts.download_gfs as download_gfs
@@ -15,15 +16,18 @@ logger = get_module_logger(__name__)
 scheduler = BackgroundScheduler(timezone="UTC")
 
 
+# How often the GFS listener asks NOMADS for new hours of the 00Z cycle.
+GFS_POLL_MINUTES = int(os.getenv("GFS_POLL_MINUTES", "10"))
+
+
 def run_gfs_download():
-    logger.info("Starting scheduled GFS forecast download...")
+    """GFS listener tick (every GFS_POLL_MINUTES): fetch the 00Z cycle's hours as NOMADS
+    publishes them; once all are in, the previous cycle is deleted (scripts/download_gfs.py)."""
     try:
-        download_gfs.setup()
+        download_gfs.poll_gfs()
         download_gfs.cleanup_old_files()
-        download_gfs.process_gfs()
-        logger.info("Scheduled GFS forecast download completed.")
     except Exception as e:
-        logger.error(f"Error during scheduled GFS download: {e}", exc_info=True)
+        logger.error(f"Error during the GFS download: {e}", exc_info=True)
 
 
 def run_ifs_download():
@@ -65,20 +69,15 @@ def _is_data_dir_empty(path: str) -> bool:
 
 
 def _bootstrap_downloads():
-    """Trigger an immediate download for any model whose data dir is empty."""
-    gfs_dir = os.path.join(download_gfs.DATA_DIR, "GFS")
+    """At startup: a GFS listener tick, and an IFS download if its data is missing or stale."""
     ifs_dir = download_ifs.IFS_DIR
 
-    need_gfs = _is_data_dir_empty(gfs_dir)
+    # GFS: one listener tick now (it fetches only what is missing and is quick when up to date).
+    threading.Thread(target=run_gfs_download, name="gfs-bootstrap", daemon=True).start()
+
     need_ifs = _is_data_dir_empty(ifs_dir)
-
-    if not need_gfs and not need_ifs:
-        logger.info("Bootstrap check: data directories are populated, skipping initial download.")
+    if not need_ifs:
         return
-
-    if need_gfs:
-        logger.info("Bootstrap: GFS data is missing or stale — triggering a download in background.")
-        threading.Thread(target=run_gfs_download, name="gfs-bootstrap", daemon=True).start()
 
     if need_ifs:
         logger.info("Bootstrap: IFS data is missing or stale — triggering a download in background.")
@@ -87,14 +86,15 @@ def _bootstrap_downloads():
 
 def start_scheduler():
     """Configure and start the background download scheduler."""
-    # GFS: 1 time/day at 05:30 UTC (2 hours post-dissemination)
+    # GFS: a listener, not a fixed time. Every few minutes it fetches the new hours of the 00Z
+    # cycle as NOMADS publishes them (from about 03:30 UTC) and is a no-op once it is complete.
     scheduler.add_job(
         run_gfs_download,
-        trigger=CronTrigger(hour="5", minute=30, timezone="UTC"),
+        trigger=IntervalTrigger(minutes=GFS_POLL_MINUTES, timezone="UTC"),
         id="gfs_download_job",
-        name="Download GFS Forecasts (2h post-release)",
+        name=f"GFS listener (every {GFS_POLL_MINUTES} min)",
         replace_existing=True,
-        misfire_grace_time=MISFIRE_GRACE_S,
+        max_instances=1,
         coalesce=True,
     )
 
