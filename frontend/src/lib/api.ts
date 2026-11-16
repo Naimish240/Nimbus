@@ -206,15 +206,15 @@ export const submitWrfRun = (password: string, req: WrfSubmit) =>
 export const cancelWrfJob = (password: string, jobId: string) =>
   postWrf<{ status: string }>(`/wrf/jobs/${jobId}/cancel`, password);
 
-/** A completed run's volume at a valid time. */
-export const wrfVolumeQuery = (runId: string, time: string) =>
+/** A completed run's volume at a valid time: the parent domain (d01) or the ~2 km nest (d02). */
+export const wrfVolumeQuery = (runId: string, time: string, domain: "d01" | "d02" = "d01") =>
   queryOptions({
-    queryKey: ["volume", "wrf", runId, time] as const,
+    queryKey: ["volume", "wrf", runId, time, domain] as const,
     queryFn: async ({ signal }): Promise<Volume> => {
       let res: Response;
       try {
         res = await fetch(
-          `${getApiBaseUrl()}/volume/wrf?run_id=${encodeURIComponent(runId)}&time=${encodeURIComponent(time)}`,
+          `${getApiBaseUrl()}/volume/wrf?run_id=${encodeURIComponent(runId)}&time=${encodeURIComponent(time)}&domain=${domain}`,
           { signal },
         );
       } catch (e) {

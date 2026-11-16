@@ -54,6 +54,8 @@ export interface RainbowDraw {
 /** The weather the scene draws: a 3D volume when there is one, and the surface fields for heatmaps. */
 export interface SceneData {
   volume: Volume | null;
+  /** A WRF run's ~2 km nest; drawn inside `volume` where it covers it. */
+  volumeNest?: Volume | null;
   surface: SurfaceFields | null;
 }
 
@@ -76,6 +78,14 @@ export interface LayerContext {
   rainbow: RainbowDraw | null;
   /** Draw the outline of the data domain (WRF runs). */
   showDomain: boolean;
+  /** Current scene time (for sun position, dynamic atmospheric lighting, and cloud scattering). */
+  time?: Date | undefined;
+  /** Precipitation intensity multiplier: 0 = off, 1 = normal, >1 = heavy/simulated. */
+  precipIntensity?: number | undefined;
+  /** Whether precipitation falls as snow rather than liquid rain. */
+  isSnow?: boolean | undefined;
+  /** Fog density (e.g. 0.0001 clear, 0.0004 mist, 0.002 dense radiation fog). */
+  fogDensity?: number | undefined;
 }
 
 /** One visual layer of the 3D scene. `build` and `update` are idempotent: they remove what the

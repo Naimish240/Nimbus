@@ -120,6 +120,8 @@ export interface WrfJob {
 export interface WrfRun extends WrfJob {
   valid_times: string[];
   bbox: [number, number, number, number];
+  /** The ~2 km nest over the run's centre, when the run has one. */
+  nest?: { bbox: [number, number, number, number]; dx_m?: number };
 }
 
 export interface WrfSubmit {

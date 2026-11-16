@@ -47,6 +47,11 @@ type Props = {
   onLocation: (coordinates: { lon: number; lat: number }) => void;
   onCameraMove?: (altitude: number, azimuth: number, tilt: number) => void;
   onOpenSounding?: () => void;
+  forceLightning?: boolean | null;
+  forceRainbow?: boolean | null;
+  precipIntensity?: number | null;
+  isSnow?: boolean;
+  fogDensity?: number | null;
 };
 
 export type NavigationAction = "forward" | "back" | "left" | "right" | "up" | "down";
@@ -83,6 +88,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     onLocation,
     onCameraMove,
     onOpenSounding,
+    forceLightning = null,
+    forceRainbow = null,
+    precipIntensity = null,
+    isSnow,
+    fogDensity = null,
   },
   ref,
 ) {
@@ -122,7 +132,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     ? devStorm
     : (pointWeather?.pod?.lightning.pod ?? 0);
   const pinRainbow = pointWeather?.pod?.rainbow.pod ?? 0;
-  const timeMs = volume ? Date.parse(volume.header.valid_time) : (currentTime?.getTime() ?? 0);
+  const timeMs = currentTime
+    ? currentTime.getTime()
+    : volume
+      ? Date.parse(volume.header.valid_time)
+      : 0;
 
   const forecastSites = useMemo(() => {
     if (volume) return strikeSites(volume);
@@ -137,8 +151,9 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
   const sunAllowsBow = bow.sunElevation > 0 && bow.sunElevation <= 42;
   const bowForecast = bow.forecast || (!volume && sunAllowsBow && pinRainbow >= 40);
 
-  const lightningActive = userLightning ?? (forecastSites.length > 0 || Number.isFinite(devStorm));
-  const rainbowActive = userRainbow ?? bowForecast;
+  const lightningActive =
+    forceLightning ?? userLightning ?? (forecastSites.length > 0 || Number.isFinite(devStorm));
+  const rainbowActive = forceRainbow ?? userRainbow ?? bowForecast;
 
   const lightning = useMemo(
     () =>
@@ -202,6 +217,10 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     storm,
     lightning,
     rainbow,
+    currentTime,
+    precipIntensity,
+    isSnow,
+    fogDensity,
     onFeature,
     onLocation,
     onCameraMove,
@@ -216,6 +235,10 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     storm,
     lightning,
     rainbow,
+    currentTime,
+    precipIntensity,
+    isSnow,
+    fogDensity,
     onFeature,
     onLocation,
     onCameraMove,
@@ -258,6 +281,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       storm: l.storm,
       lightning: l.lightning,
       rainbow: l.rainbow,
+      time:
+        l.currentTime ?? (l.data.volume ? new Date(l.data.volume.header.valid_time) : undefined),
+      precipIntensity: l.precipIntensity ?? undefined,
+      isSnow: l.isSnow,
+      fogDensity: l.fogDensity ?? undefined,
     };
     for (const layer of layers.all) layer.update(ctx);
     setRoadsVisibleRef.current(Boolean(l.toggles.roads));
@@ -305,11 +333,33 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     storm,
     lightning,
     rainbow,
+    currentTime,
+    precipIntensity,
+    isSnow,
+    fogDensity,
     data,
     exaggeration,
     sliceAxis,
     showDomain,
   ]);
+
+  // Sync Cesium scene fog density
+  useEffect(() => {
+    const v = viewerRef.current;
+    if (!v || v.isDestroyed?.()) return;
+    if (fogDensity !== null && fogDensity !== undefined) {
+      v.scene.fog.enabled = fogDensity > 0;
+      v.scene.fog.density = fogDensity;
+    }
+  }, [fogDensity]);
+
+  // Sync Cesium scene clock so atmosphere, dynamic sky, and sun lighting follow currentTime
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    const C = cesiumRef.current;
+    if (!viewer || !C || viewer.isDestroyed?.() || !currentTime) return;
+    viewer.clock.currentTime = C.JulianDate.fromDate(currentTime);
+  }, [currentTime]);
 
   useEffect(() => {
     if (!frame) return;

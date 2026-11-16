@@ -11,6 +11,10 @@ import { SettingsModal } from "@/components/SettingsModal";
 import type { LayerToggles, WeatherFeature, WeatherGlobeHandle } from "@/components/WeatherGlobe";
 import { useTimeline } from "@/hooks/use-timeline";
 import { gridQuery, profileQuery, volumeQuery, wrfRunsQuery, wrfVolumeQuery } from "@/lib/api";
+
+/** Whether a lon/lat point lies inside a [west, south, east, north] box. */
+const insideBbox = (b: [number, number, number, number], p: { lon: number; lat: number }) =>
+  p.lon >= b[0] && p.lon <= b[2] && p.lat >= b[1] && p.lat <= b[3];
 import type { ForecastModel, LatLon, WrfRun } from "@/lib/api-types";
 import { profileFromVolume } from "@/lib/profile-from-volume";
 import { isWrf, parseSource, wrfRunId, wrfSource, type Source } from "@/lib/sources";
@@ -100,7 +104,7 @@ function AtmosphericFinder() {
   const [altitude, setAltitude] = useState(DEFAULT_CAMERA.range);
   const [azimuth, setAzimuth] = useState(DEFAULT_CAMERA.headingDeg);
   const [tilt, setTilt] = useState(DEFAULT_CAMERA.pitchDeg);
-  const [exaggeration, setExaggeration] = useState(8);
+  const [exaggeration, setExaggeration] = useState(1);
   const [sliceAxis, setSliceAxis] = useState<SliceAxis>("we");
   const [view, setView] = useState<"2d" | "3d">("2d");
   const [bottomPage, setBottomPage] = useState<SheetPage>(0);
@@ -212,6 +216,12 @@ function AtmosphericFinder() {
     ...wrfVolumeQuery(wrfId ?? "", targetISO),
     enabled: ready && onWrf && (view === "3d" || selectedProfile !== null),
   });
+  // The run's ~2 km nest, drawn inside the parent domain for the local sky.
+  const wrfNestQ = useQuery({
+    ...wrfVolumeQuery(wrfId ?? "", targetISO, "d02"),
+    enabled: ready && onWrf && Boolean(run?.nest) && (view === "3d" || selectedProfile !== null),
+  });
+  const volumeNest = onWrf && view === "3d" ? (wrfNestQ.data ?? null) : null;
   const volumeQ = onWrf ? wrfVolumeQ : gfsVolumeQ;
   const volume = onWrf
     ? view === "3d"
@@ -228,17 +238,23 @@ function AtmosphericFinder() {
     () =>
       onWrf
         ? wrfVolumeQ.data
-          ? profileFromVolume(wrfVolumeQ.data, activeCoord)
+          ? // Inside the nest the profile comes from its 2 km column.
+            profileFromVolume(
+              wrfNestQ.data && insideBbox(wrfNestQ.data.header.grid.bbox, activeCoord)
+                ? wrfNestQ.data
+                : wrfVolumeQ.data,
+              activeCoord,
+            )
           : undefined
         : profileQ.data,
-    [onWrf, wrfVolumeQ.data, profileQ.data, activeCoord],
+    [onWrf, wrfVolumeQ.data, wrfNestQ.data, profileQ.data, activeCoord],
   );
   const profileError = onWrf ? wrfVolumeQ.error : profileQ.error;
   const surface = useMemo(() => {
     if (volume) return surfaceFromVolume(volume);
     return gridQ.data ? surfaceFromGrid(gridQ.data) : null;
   }, [volume, gridQ.data]);
-  const sceneData = useMemo(() => ({ volume, surface }), [volume, surface]);
+  const sceneData = useMemo(() => ({ volume, surface, volumeNest }), [volume, surface, volumeNest]);
 
   const sceneNotice =
     view !== "3d"

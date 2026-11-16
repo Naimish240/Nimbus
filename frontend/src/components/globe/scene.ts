@@ -7,11 +7,11 @@ const TERRAIN_URL =
   import.meta.env["VITE_TERRAIN_URL"] ||
   "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer";
 
-/** Camera range limits: from close to the pin out to a view of the whole 8-degree data box. */
-/** Starting view: 400 km out, tilted, which frames the whole 8-degree data box. */
-export const DEFAULT_CAMERA = { headingDeg: 20, pitchDeg: -35, range: 400_000 };
-export const MIN_ZOOM_M = 1_000;
-export const MAX_ZOOM_M = 1_500_000;
+/** The camera orbits the pinned point at street-to-city distance, as it did before the workplan:
+ *  the app is meant to be used close to the ground, looking around at the weather. */
+export const DEFAULT_CAMERA = { headingDeg: 20, pitchDeg: -25, range: 6_200 };
+export const MIN_ZOOM_M = 300;
+export const MAX_ZOOM_M = 10_000;
 
 /** OSM buildings from Cesium ion, drawn when the viewer is close enough to see them. The token is
  *  used for this layer only; imagery is Sentinel-2 cloudless and terrain comes from ArcGIS. */
@@ -60,6 +60,10 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
     contextOptions: { webgl: { alpha: false, antialias: true } },
   });
 
+  // Dev builds expose the viewer for debugging and visual checks from the console.
+  if (import.meta.env.DEV)
+    (window as unknown as { __nimbusViewer?: CesiumViewer }).__nimbusViewer = viewer;
+
   viewer.scene.globe.enableLighting = true;
   viewer.scene.globe.dynamicAtmosphereLighting = true;
   viewer.scene.globe.depthTestAgainstTerrain = true;
@@ -67,7 +71,8 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
   viewer.scene.skyAtmosphere.hueShift = -0.08;
   viewer.scene.skyAtmosphere.saturationShift = -0.25;
   viewer.scene.skyAtmosphere.brightnessShift = -0.18;
-  viewer.scene.fog.enabled = false; // regional scale: fog would hide the far side of the data box
+  viewer.scene.fog.enabled = true;
+  viewer.scene.fog.density = 0.0002;
   viewer.resolutionScale = Math.max(1.0, window.devicePixelRatio || 1);
 
   // Transparent Roads & Highway Overlay Layer (ArcGIS World Transportation)

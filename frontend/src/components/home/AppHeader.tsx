@@ -36,6 +36,16 @@ export function AppHeader({
 
       {/* Header Right Actions: Return to 2D Map (in 3D mode) & Settings */}
       <div className="pointer-events-auto flex items-center gap-2">
+        {/* 3D Lightning & Rainbow Demo Screen */}
+        <a
+          href="/demo"
+          className="glass-pill px-3 py-2 text-xs font-mono font-medium transition-colors flex items-center gap-1.5 cursor-pointer text-yellow-300 hover:text-yellow-100 border border-yellow-400/30 bg-yellow-500/10"
+          title="Interactive 3D Lightning & Rainbow Demo Screen"
+        >
+          <span>⚡🌈</span>
+          <span className="hidden sm:inline">3D Demo</span>
+        </a>
+
         {view === "3d" && (
           <Button
             id="tour-return-2d-btn"

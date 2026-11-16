@@ -1,6 +1,4 @@
-import { sliderToZoom, zoomToSlider } from "@/lib/zoom";
-const km = (m: number) =>
-  m >= 10_000 ? `${Math.round(m / 1000)} km` : `${(m / 1000).toFixed(1)} km`;
+import { MAX_ZOOM_M, MIN_ZOOM_M } from "@/components/globe/scene";
 
 function Row({
   label,
@@ -67,14 +65,14 @@ export function CameraControls({
           className={RANGE}
         />
       </Row>
-      <Row label="Zoom (Distance)" value={km(altitude)}>
+      <Row label="Zoom (Altitude)" value={`${Math.round(altitude)}m`}>
         <input
           type="range"
-          min="0"
-          max="100"
-          step="1"
-          value={zoomToSlider(altitude)}
-          onChange={(e) => onAltitude(sliderToZoom(Number(e.target.value)))}
+          min={MIN_ZOOM_M}
+          max={MAX_ZOOM_M}
+          step="100"
+          value={Math.round(altitude)}
+          onChange={(e) => onAltitude(Number(e.target.value))}
           className={RANGE}
         />
       </Row>

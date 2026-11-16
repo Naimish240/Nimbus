@@ -20,10 +20,18 @@ MIN_PASSWORD_LENGTH = 12
 
 DEFAULT_ORIGINS = [
     "http://localhost:5173",
+    "http://localhost:5174",
+    "http://localhost:5175",
+    "http://localhost:5176",
     "http://localhost",
     "https://localhost",
     "capacitor://localhost",
     "null",  # Android WebView sends Origin: null for local assets
+    "http://10.58.32.175:5173",
+    "http://10.58.32.175:5174",
+    "http://10.58.32.175:5175",
+    "http://10.58.32.175:5176",
+    "http://100.64.1.134:5176",
 ]
 
 

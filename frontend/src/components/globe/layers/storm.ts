@@ -17,6 +17,7 @@ import type {
   GlobeLayer,
   LayerContext,
 } from "@/components/globe/types";
+import type { ActiveFlash } from "./volumetric";
 
 const FLASH_RGB: [number, number, number] = [224 / 255, 242 / 255, 254 / 255]; // pale blue, as before
 const MAIN_WIDTH = 3.5;
@@ -34,7 +35,7 @@ interface Part {
  * seconds so they move around the storm. All strokes are one primitive; the flash is a per-stroke
  * colour update each frame, not an entity with callbacks.
  */
-export function createStormLayer(): GlobeLayer {
+export function createStormLayer(onFlashes?: (flashes: ActiveFlash[]) => void): GlobeLayer {
   let primitive: CesiumEntity = null;
   let removeTick: (() => void) | null = null;
   let current: LayerContext | null = null;
@@ -63,6 +64,7 @@ export function createStormLayer(): GlobeLayer {
     removePrimitive(viewer);
     current = null;
     strokes = [];
+    onFlashes?.([]);
   };
 
   /** Pick this roll's strokes and rebuild the primitive. */
@@ -156,11 +158,19 @@ export function createStormLayer(): GlobeLayer {
       if (bucketOf(C.Cartesian3.distance(viewer.camera.positionWC, pinPos)) !== builtBucket)
         reroll(ctx, now);
     }
-    // Cesium only allows attribute updates once the primitive has been drawn at least once.
-    if (!primitive || !primitive.ready) return;
     const { C } = ctx;
+    const flashes: ActiveFlash[] = [];
     strokes.forEach((s, i) => {
       const a = flashAlpha(now, phases[i]!, flashPeriodS(s.pod), s.seed);
+      if (a > 0) {
+        const midH = ((s.groundM + s.originM) / 2) * ctx.exaggeration;
+        const p = C.Cartesian3.fromDegrees(s.lon, s.lat, midH);
+        flashes.push({
+          worldPos: [p.x, p.y, p.z],
+          intensity: a,
+        });
+      }
+      if (!primitive || !primitive.ready) return;
       if (a === lastAlpha[i]) return;
       let ok = true;
       for (const part of parts[i]!) {
@@ -175,6 +185,7 @@ export function createStormLayer(): GlobeLayer {
       }
       if (ok) lastAlpha[i] = a;
     });
+    onFlashes?.(flashes);
   };
 
   const build = (ctx: LayerContext) => {
