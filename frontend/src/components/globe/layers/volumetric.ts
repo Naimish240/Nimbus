@@ -120,13 +120,22 @@ ${q.shafts ? "#define SHAFTS" : ""}
 ${q.fineDetail ? "#define FINE_DETAIL" : ""}
 uniform sampler2D depthTexture;
 uniform sampler2D u_atlas;
-// The nest (a WRF run's ~2 km domain), packed like u_atlas; u_hasNest = 0 when there is none.
-uniform sampler2D u_atlasN;
-uniform vec4 u_atlasInfoN;
-uniform vec4 u_gridN;
-uniform vec3 u_affIN;
-uniform vec3 u_affJN;
-uniform float u_hasNest;
+// Up to two nested volumes drawn inside the parent (for example a WRF run's 6 km domain and its
+// ~2 km nest inside GFS). Each is packed like u_atlas and has its own projection.
+uniform sampler2D u_atlasN1;
+uniform vec4 u_atlasInfoN1;
+uniform vec4 u_gridN1;
+uniform vec3 u_affIN1;
+uniform vec3 u_affJN1;
+uniform vec4 u_projN1;
+uniform float u_hasNest1;
+uniform sampler2D u_atlasN2;
+uniform vec4 u_atlasInfoN2;
+uniform vec4 u_gridN2;
+uniform vec3 u_affIN2;
+uniform vec3 u_affJN2;
+uniform vec4 u_projN2;
+uniform float u_hasNest2;
 uniform sampler2D u_noise;     // tileable 3D cloud noise (see cloud-noise.ts)
 uniform float u_hasNoise;      // 1 once the noise texture is ready
 uniform float u_logDepth;   // 1 when the scene uses a logarithmic depth buffer
@@ -179,20 +188,20 @@ vec3 geodetic(vec3 p) {
   return vec3(atan(p.y, p.x), lat, r / cos(lat) - N);
 }
 
-// Projected (x, y) of a lon/lat; the parent and the nest share the projection.
-vec2 projectXY(float lon, float lat) {
-  if (u_proj.x < 0.5) return vec2(degrees(lon), degrees(lat));
-  float dl = mod(lon - u_proj.z + PI, 2.0 * PI) - PI;
-  if (u_proj.x < 1.5) {
-    float rho = u_proj.w / pow(tan(PI / 4.0 + lat / 2.0), u_proj.y);
-    float th = u_proj.y * dl;
+// Projected (x, y) of a lon/lat for a projection (mode, n, lon0, F).
+vec2 projectXY(float lon, float lat, vec4 proj) {
+  if (proj.x < 0.5) return vec2(degrees(lon), degrees(lat));
+  float dl = mod(lon - proj.z + PI, 2.0 * PI) - PI;
+  if (proj.x < 1.5) {
+    float rho = proj.w / pow(tan(PI / 4.0 + lat / 2.0), proj.y);
+    float th = proj.y * dl;
     return vec2(rho * sin(th), -rho * cos(th));
   }
   return vec2(dl, log(tan(PI / 4.0 + lat / 2.0)));
 }
 
 vec2 gridIndex(float lon, float lat) {
-  vec2 xy = projectXY(lon, lat);
+  vec2 xy = projectXY(lon, lat, u_proj);
   return vec2(dot(u_affI, vec3(1.0, xy)), dot(u_affJ, vec3(1.0, xy)));
 }
 
@@ -208,43 +217,61 @@ vec3 tileFetch(vec2 ij, float k) {
   return atlasFetch(u_atlas, u_atlasInfo, u_grid.w, ij, k);
 }
 
-// A point on the march: geodetic position, parent and nest grid indices, and how much the nest
-// (a WRF run's ~2 km domain) takes over there: 1 well inside it, 0 outside, blended over 4 cells.
+// A point on the march: geodetic position, grid indices, and how much each nest takes over
+// there: 1 well inside it, 0 outside, blended over its last 4 cells. Nest 2 sits inside nest 1.
 struct Probe {
   vec3 g;      // lon, lat (rad), physical height (m)
   vec2 ij;
-  bool inside; // horizontally inside the parent grid
-  vec2 ijN;
-  float wN;
+  bool inside; // inside the parent grid, or inside a nest
+  vec2 ij1;
+  float w1;
+  vec2 ij2;
+  float w2;
 };
+
+float nestWeight(vec2 ij, vec4 grid) {
+  float e = min(min(ij.x, ij.y), min(grid.x - 1.0 - ij.x, grid.y - 1.0 - ij.y));
+  return smoothstep(0.0, 4.0, e);
+}
 
 Probe probe(vec3 p) {
   Probe r;
   r.g = geodetic(p);
   r.g.z /= u_levels.z;
-  vec2 xy = projectXY(r.g.x, r.g.y);
-  r.ij = vec2(dot(u_affI, vec3(1.0, xy)), dot(u_affJ, vec3(1.0, xy)));
+  r.ij = gridIndex(r.g.x, r.g.y);
   r.inside = r.ij.x >= 0.0 && r.ij.y >= 0.0 && r.ij.x <= u_grid.x - 1.0 && r.ij.y <= u_grid.y - 1.0;
-  r.wN = 0.0;
-  if (u_hasNest > 0.5) {
-    r.ijN = vec2(dot(u_affIN, vec3(1.0, xy)), dot(u_affJN, vec3(1.0, xy)));
-    float e = min(min(r.ijN.x, r.ijN.y), min(u_gridN.x - 1.0 - r.ijN.x, u_gridN.y - 1.0 - r.ijN.y));
-    r.wN = smoothstep(0.0, 4.0, e);
+  r.w1 = 0.0;
+  r.w2 = 0.0;
+  if (u_hasNest1 > 0.5) {
+    vec2 xy = projectXY(r.g.x, r.g.y, u_projN1);
+    r.ij1 = vec2(dot(u_affIN1, vec3(1.0, xy)), dot(u_affJN1, vec3(1.0, xy)));
+    r.w1 = nestWeight(r.ij1, u_gridN1);
   }
+  if (u_hasNest2 > 0.5 && r.w1 > 0.0) {
+    vec2 xy = projectXY(r.g.x, r.g.y, u_projN2);
+    r.ij2 = vec2(dot(u_affIN2, vec3(1.0, xy)), dot(u_affJN2, vec3(1.0, xy)));
+    r.w2 = nestWeight(r.ij2, u_gridN2);
+  }
+  r.inside = r.inside || r.w1 > 0.0;
   return r;
 }
 
-float terrainOf(Probe r) {
-  float t = tileFetch(r.ij, u_grid.z).r;
-  if (r.wN > 0.0) t = mix(t, atlasFetch(u_atlasN, u_atlasInfoN, u_gridN.w, r.ijN, u_gridN.z).r, r.wN);
-  return ${TERRAIN_MIN.toFixed(1)} + t * ${(TERRAIN_MAX - TERRAIN_MIN).toFixed(1)};
+// Surface tile (terrain in R, 2 m humidity in G), with the nests blended in.
+vec2 surfaceTile(Probe r) {
+  vec2 t = r.ij.x >= 0.0 && r.ij.y >= 0.0 && r.ij.x <= u_grid.x - 1.0 && r.ij.y <= u_grid.y - 1.0
+    ? tileFetch(r.ij, u_grid.z).rg : vec2(0.0);
+  if (r.w1 > 0.0) t = mix(t, atlasFetch(u_atlasN1, u_atlasInfoN1, u_gridN1.w, r.ij1, u_gridN1.z).rg, r.w1);
+  if (r.w2 > 0.0) t = mix(t, atlasFetch(u_atlasN2, u_atlasInfoN2, u_gridN2.w, r.ij2, u_gridN2.z).rg, r.w2);
+  return t;
 }
 
-// 2 m relative humidity (0-1) from the surface tile's G channel.
+float terrainOf(Probe r) {
+  return ${TERRAIN_MIN.toFixed(1)} + surfaceTile(r).x * ${(TERRAIN_MAX - TERRAIN_MIN).toFixed(1)};
+}
+
+// 2 m relative humidity (0-1).
 float surfaceRH(Probe r) {
-  float h = tileFetch(r.ij, u_grid.z).g;
-  if (r.wN > 0.0) h = mix(h, atlasFetch(u_atlasN, u_atlasInfoN, u_gridN.w, r.ijN, u_gridN.z).g, r.wN);
-  return h * (255.0 / 254.0);
+  return surfaceTile(r).y * (255.0 / 254.0);
 }
 
 vec3 decodeFields(vec3 c) {
@@ -253,22 +280,31 @@ vec3 decodeFields(vec3 c) {
   return vec3(s.x * s.x, c.g, s.y * s.y);
 }
 
-// (condensate g/kg, cloud fraction, precipitation g/kg) on the grid, trilinear; from the nest
-// where it covers the point.
+// (condensate g/kg, cloud fraction, precipitation g/kg), trilinear; from the nests where they
+// cover the point. All volumes share the height levels.
 vec3 gridFields(Probe r) {
   float zi = (r.g.z - u_levels.x) / u_levels.y;
   if (!r.inside || zi < 0.0 || zi > u_grid.z - 1.0) return vec3(0.0);
   float k0 = floor(zi);
   float k1 = min(k0 + 1.0, u_grid.z - 1.0);
-  vec3 f = decodeFields(mix(tileFetch(r.ij, k0), tileFetch(r.ij, k1), zi - k0));
-  if (r.wN > 0.0) {
-    vec3 n = decodeFields(mix(atlasFetch(u_atlasN, u_atlasInfoN, u_gridN.w, r.ijN, k0),
-                              atlasFetch(u_atlasN, u_atlasInfoN, u_gridN.w, r.ijN, k1), zi - k0));
-    f = mix(f, n, r.wN);
-  }
-  // Fade out over the parent's last three grid cells so the volume has no hard walls at its edges.
+  float fz = zi - k0;
+  vec3 f = vec3(0.0);
   float edge = min(min(r.ij.x, r.ij.y), min(u_grid.x - 1.0 - r.ij.x, u_grid.y - 1.0 - r.ij.y));
-  return f * smoothstep(0.0, 3.0, edge);
+  if (edge > 0.0) {
+    // Fade out over the parent's last three cells so the volume has no hard walls at its edges.
+    f = decodeFields(mix(tileFetch(r.ij, k0), tileFetch(r.ij, k1), fz)) * smoothstep(0.0, 3.0, edge);
+  }
+  if (r.w1 > 0.0) {
+    vec3 n = decodeFields(mix(atlasFetch(u_atlasN1, u_atlasInfoN1, u_gridN1.w, r.ij1, k0),
+                              atlasFetch(u_atlasN1, u_atlasInfoN1, u_gridN1.w, r.ij1, k1), fz));
+    f = mix(f, n, r.w1);
+  }
+  if (r.w2 > 0.0) {
+    vec3 n = decodeFields(mix(atlasFetch(u_atlasN2, u_atlasInfoN2, u_gridN2.w, r.ij2, k0),
+                              atlasFetch(u_atlasN2, u_atlasInfoN2, u_gridN2.w, r.ij2, k1), fz));
+    f = mix(f, n, r.w2);
+  }
+  return f;
 }
 
 // ---------------------------------------------------------------- noise
@@ -914,8 +950,9 @@ export function upperWindDirection(v: Volume): [number, number] {
   return n > 0 ? [su / n, sv / n] : [1, 0];
 }
 
-/** A nest drawn inside its parent: it must share the parent's projection and height levels (a
- *  WRF run's d02 does). Returns null, and the parent is drawn alone, when it does not. */
+/** A nest drawn inside its parent (a WRF run inside GFS, or a WRF run's ~2 km domain inside its
+ *  parent). Each volume has its own projection; they must share the height levels. Returns null,
+ *  and the nest is left out, when they do not. */
 export function prepareNest(
   nest: Volume,
   parent: PreparedVolume,
@@ -923,15 +960,7 @@ export function prepareNest(
 ): PreparedVolume | null {
   const p = prepareVolume(nest, quality);
   if (!p) return null;
-  const same =
-    p.mapping.mode === parent.mapping.mode &&
-    Math.abs(p.mapping.n - parent.mapping.n) < 1e-9 &&
-    Math.abs(p.mapping.lon0 - parent.mapping.lon0) < 1e-9 &&
-    Math.abs(p.mapping.F - parent.mapping.F) < 1e-9 * Math.max(1, Math.abs(parent.mapping.F)) &&
-    p.z0 === parent.z0 &&
-    p.dz === parent.dz &&
-    p.atlas.nz === parent.atlas.nz;
-  return same ? p : null;
+  return p.z0 === parent.z0 && p.dz === parent.dz && p.atlas.nz === parent.atlas.nz ? p : null;
 }
 
 export function prepareVolume(v: Volume, quality: VolumeQuality): PreparedVolume | null {
@@ -1081,8 +1110,9 @@ export function strokeWorldPos(
 export function createVolumetricLayer(quality: VolumeQuality = detectQuality()): VolumetricLayer {
   let stage: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any -- Cesium object
   let stageVolume: Volume | null = null;
-  let stageNest: Volume | null = null;
-  let nestTexture: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any -- Cesium Texture
+  let stageNests: (Volume | null)[] = [null, null];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Cesium Textures
+  let nestTextures: any[] = [];
   let atlasTexture: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any -- Cesium Texture
   let noiseTexture: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any -- Cesium Texture
   let active = false;
@@ -1160,8 +1190,8 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
   const remove = (viewer: CesiumViewer) => {
     atlasTexture?.destroy();
     atlasTexture = null;
-    nestTexture?.destroy();
-    nestTexture = null;
+    for (const t of nestTextures) t?.destroy();
+    nestTextures = [];
     noiseTexture?.destroy();
     noiseTexture = null;
     restoreScene(viewer);
@@ -1174,7 +1204,7 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     }
     stage = null;
     stageVolume = null;
-    stageNest = null;
+    stageNests = [null, null];
     active = false;
   };
 
@@ -1182,7 +1212,7 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     ctx: LayerContext,
     v: Volume,
     prep: PreparedVolume,
-    nest: PreparedVolume | null,
+    nests: (PreparedVolume | null)[],
   ) => {
     const { C, viewer } = ctx;
     const [w, s, e, n] = prep.bbox;
@@ -1240,9 +1270,8 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     atlasTexture?.destroy();
     atlasTexture = makeTexture(atlas);
     const texture = atlasTexture;
-    nestTexture?.destroy();
-    nestTexture = nest ? makeTexture(nest.atlas) : null;
-    const nestTex = nestTexture;
+    for (const t of nestTextures) t?.destroy();
+    nestTextures = nests.map((n) => (n ? makeTexture(n.atlas) : null));
     // Cloud noise: generated once in the background; clouds use value noise until it is ready.
     void cloudNoiseAtlasAsync().then((bytes) => {
       if (noiseTexture || viewer.isDestroyed?.()) return;
@@ -1281,18 +1310,26 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
       return s;
     };
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Cesium Texture
+    const nestUniforms = (i: number, n: PreparedVolume | null, tex: any) => ({
+      [`u_atlasN${i}`]: () => tex ?? texture,
+      [`u_atlasInfoN${i}`]: n
+        ? new C.Cartesian4(n.atlas.width, n.atlas.height, n.atlas.tileW, n.atlas.tileH)
+        : new C.Cartesian4(1, 1, 1, 1),
+      [`u_gridN${i}`]: n
+        ? new C.Cartesian4(n.atlas.nx, n.atlas.ny, n.atlas.nz, n.atlas.cols)
+        : new C.Cartesian4(2, 2, 1, 1),
+      [`u_affIN${i}`]: n ? new C.Cartesian3(...n.mapping.affI) : new C.Cartesian3(),
+      [`u_affJN${i}`]: n ? new C.Cartesian3(...n.mapping.affJ) : new C.Cartesian3(),
+      [`u_projN${i}`]: n
+        ? new C.Cartesian4(n.mapping.mode, n.mapping.n, n.mapping.lon0, n.mapping.F)
+        : new C.Cartesian4(),
+      [`u_hasNest${i}`]: n ? 1 : 0,
+    });
     const uniforms: Record<string, unknown> = {
       u_atlas: () => texture,
-      u_atlasN: () => nestTex ?? texture,
-      u_atlasInfoN: nest
-        ? new C.Cartesian4(nest.atlas.width, nest.atlas.height, nest.atlas.tileW, nest.atlas.tileH)
-        : new C.Cartesian4(1, 1, 1, 1),
-      u_gridN: nest
-        ? new C.Cartesian4(nest.atlas.nx, nest.atlas.ny, nest.atlas.nz, nest.atlas.cols)
-        : new C.Cartesian4(2, 2, 1, 1),
-      u_affIN: nest ? new C.Cartesian3(...nest.mapping.affI) : new C.Cartesian3(),
-      u_affJN: nest ? new C.Cartesian3(...nest.mapping.affJ) : new C.Cartesian3(),
-      u_hasNest: nest ? 1 : 0,
+      ...nestUniforms(1, nests[0] ?? null, nestTextures[0]),
+      ...nestUniforms(2, nests[1] ?? null, nestTextures[1]),
       u_noise: () => noiseTexture ?? texture,
       u_hasNoise: () => (noiseTexture ? 1 : 0),
       u_atlasInfo: new C.Cartesian4(atlas.width, atlas.height, atlas.tileW, atlas.tileH),
@@ -1379,7 +1416,7 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     });
     viewer.scene.postProcessStages.add(stage);
     stageVolume = v;
-    stageNest = ctx.data.volumeNest ?? null;
+    stageNests = [ctx.data.volumeNest ?? null, ctx.data.volumeNest2 ?? null];
     takeOverScene(viewer);
   };
 
@@ -1411,15 +1448,21 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
       return;
     }
     updateSun(ctx.C, ctx.time, v);
-    if (stage && stageVolume === v && stageNest === (data.volumeNest ?? null)) {
+    if (
+      stage &&
+      stageVolume === v &&
+      stageNests[0] === (data.volumeNest ?? null) &&
+      stageNests[1] === (data.volumeNest2 ?? null)
+    ) {
       stage.enabled = true;
       return;
     }
     remove(viewer);
     const prep = prepareVolume(v, quality);
     if (!prep) return; // unsupported grid: the stacked layers draw it instead
-    const nest = data.volumeNest ? prepareNest(data.volumeNest, prep, quality) : null;
-    create(ctx, v, prep, nest);
+    const n1 = data.volumeNest ? prepareNest(data.volumeNest, prep, quality) : null;
+    const n2 = n1 && data.volumeNest2 ? prepareNest(data.volumeNest2, prep, quality) : null;
+    create(ctx, v, prep, [n1, n2]);
     active = true;
   };
 

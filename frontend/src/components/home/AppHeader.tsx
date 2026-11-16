@@ -9,8 +9,11 @@ export function AppHeader({
   onOpenSettings,
   onOpenWrf,
   wrfActive,
+  source,
 }: {
   location: LatLon;
+  /** Which forecast the pin shows (GFS, or a WRF run where one covers it). */
+  source?: string;
   view: "2d" | "3d";
   onReturnTo2D: () => void;
   onOpenSettings: () => void;
@@ -30,6 +33,7 @@ export function AppHeader({
           <h1 className="text-sm font-bold tracking-wide">Nimbus</h1>
           <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">
             {location.lat.toFixed(2)}°N · {location.lon.toFixed(2)}°E
+            {source ? ` · ${source}` : ""}
           </p>
         </div>
       </div>

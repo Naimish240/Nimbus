@@ -12,12 +12,17 @@ import type { LayerToggles, WeatherFeature, WeatherGlobeHandle } from "@/compone
 import { useTimeline } from "@/hooks/use-timeline";
 import { gridQuery, profileQuery, volumeQuery, wrfRunsQuery, wrfVolumeQuery } from "@/lib/api";
 
-/** Whether a lon/lat point lies inside a [west, south, east, north] box. */
-const insideBbox = (b: [number, number, number, number], p: { lon: number; lat: number }) =>
-  p.lon >= b[0] && p.lon <= b[2] && p.lat >= b[1] && p.lat <= b[3];
 import type { ForecastModel, LatLon, WrfRun } from "@/lib/api-types";
 import { profileFromVolume } from "@/lib/profile-from-volume";
-import { isWrf, parseSource, wrfRunId, wrfSource, type Source } from "@/lib/sources";
+import {
+  insideBbox,
+  isWrf,
+  parseSource,
+  pickDailyRun,
+  wrfRunId,
+  wrfSource,
+  type Source,
+} from "@/lib/sources";
 import { extentKm, framingRange, type WrfDraft } from "@/lib/wrf";
 import { WrfPanel } from "@/components/home/WrfPanel";
 import { boxAround, surfaceFromGrid, surfaceFromVolume } from "@/lib/fields";
@@ -194,14 +199,26 @@ function AtmosphericFinder() {
   const activeCoord = selectedProfile || location;
   // Wait for the real valid times: the local stand-in list would ask for hours that may not exist.
   const ready = !timeline.isFallback;
+  // The daily WRF run (owner's standing location) is used automatically wherever it covers the
+  // pin at this time; everywhere else, for every user, GFS (interpolated at the pin) is shown.
+  const targetMs = currentTime.getTime();
+  const autoRun = useMemo(
+    () => pickDailyRun(forecastModel, runs, activeCoord, targetMs),
+    [forecastModel, runs, activeCoord, targetMs],
+  );
+  const dataRun = onWrf ? run : autoRun;
+  const dataRunId = onWrf ? wrfId : (autoRun?.id ?? null);
+  const useRun = Boolean(dataRunId);
+
   const profileQ = useQuery({
     ...profileQuery(globalModel, activeCoord, targetISO),
     enabled: ready && !onWrf,
   });
 
-  // 3D data: the volume (GFS inside the area with 3D data, or a WRF run's domain) for clouds, rain,
-  // wind and slices. Surface heatmaps come from the volume too, or from a surface grid where there is
-  // no volume. A WRF run's point profile is read from its volume column.
+  // 3D data. GFS is the outer volume (clouds to the horizon); a WRF run's domain and its ~2 km
+  // nest are drawn inside it where they cover. When a WRF run is selected explicitly, its own
+  // domain is the outer volume. Surface heatmaps come from the outer volume, or from a surface grid
+  // where there is no volume. A WRF profile is read from its volume column (the nest inside it).
   const box = useMemo(
     () => boxAround(activeCoord.lat, activeCoord.lon),
     [activeCoord.lat, activeCoord.lon],
@@ -212,49 +229,50 @@ function AtmosphericFinder() {
     ...volumeQuery(globalModel, targetISO, box),
     enabled: wantGfsVolume && hasVolumeHour,
   });
+  const wantRun = ready && useRun && (view === "3d" || selectedProfile !== null);
   const wrfVolumeQ = useQuery({
-    ...wrfVolumeQuery(wrfId ?? "", targetISO),
-    enabled: ready && onWrf && (view === "3d" || selectedProfile !== null),
+    ...wrfVolumeQuery(dataRunId ?? "", targetISO),
+    enabled: wantRun,
   });
-  // The run's ~2 km nest, drawn inside the parent domain for the local sky.
   const wrfNestQ = useQuery({
-    ...wrfVolumeQuery(wrfId ?? "", targetISO, "d02"),
-    enabled: ready && onWrf && Boolean(run?.nest) && (view === "3d" || selectedProfile !== null),
+    ...wrfVolumeQuery(dataRunId ?? "", targetISO, "d02"),
+    enabled: wantRun && Boolean(dataRun?.nest),
   });
-  const volumeNest = onWrf && view === "3d" ? (wrfNestQ.data ?? null) : null;
+  const runVolume = useRun && view === "3d" ? (wrfVolumeQ.data ?? null) : null;
+  const runNest = useRun && view === "3d" ? (wrfNestQ.data ?? null) : null;
+  const gfsVolume = wantGfsVolume && hasVolumeHour ? (gfsVolumeQ.data ?? null) : null;
   const volumeQ = onWrf ? wrfVolumeQ : gfsVolumeQ;
-  const volume = onWrf
-    ? view === "3d"
-      ? (wrfVolumeQ.data ?? null)
-      : null
-    : wantGfsVolume && hasVolumeHour
-      ? (gfsVolumeQ.data ?? null)
-      : null;
+  const volume = onWrf ? runVolume : (gfsVolume ?? runVolume);
+  const volumeNest = onWrf ? runNest : gfsVolume ? runVolume : runNest;
+  const volumeNest2 = onWrf || !gfsVolume ? null : runNest;
   const gridQ = useQuery({
     ...gridQuery(globalModel, targetISO, box),
     enabled: ready && view === "3d" && !onWrf && !volume && !gfsVolumeQ.isPending,
   });
-  const profile = useMemo(
-    () =>
-      onWrf
-        ? wrfVolumeQ.data
-          ? // Inside the nest the profile comes from its 2 km column.
-            profileFromVolume(
-              wrfNestQ.data && insideBbox(wrfNestQ.data.header.grid.bbox, activeCoord)
-                ? wrfNestQ.data
-                : wrfVolumeQ.data,
-              activeCoord,
-            )
-          : undefined
-        : profileQ.data,
-    [onWrf, wrfVolumeQ.data, wrfNestQ.data, profileQ.data, activeCoord],
-  );
+  const profile = useMemo(() => {
+    if (useRun && wrfVolumeQ.data) {
+      // Inside the nest the profile comes from its 2 km column.
+      const src =
+        wrfNestQ.data && insideBbox(wrfNestQ.data.header.grid.bbox, activeCoord)
+          ? wrfNestQ.data
+          : wrfVolumeQ.data;
+      return profileFromVolume(src, activeCoord);
+    }
+    return onWrf ? undefined : profileQ.data;
+  }, [useRun, onWrf, wrfVolumeQ.data, wrfNestQ.data, profileQ.data, activeCoord]);
   const profileError = onWrf ? wrfVolumeQ.error : profileQ.error;
   const surface = useMemo(() => {
     if (volume) return surfaceFromVolume(volume);
     return gridQ.data ? surfaceFromGrid(gridQ.data) : null;
   }, [volume, gridQ.data]);
-  const sceneData = useMemo(() => ({ volume, surface, volumeNest }), [volume, surface, volumeNest]);
+  const sceneData = useMemo(
+    () => ({ volume, surface, volumeNest, volumeNest2 }),
+    [volume, surface, volumeNest, volumeNest2],
+  );
+  /** Which forecast the pin shows, for the header line. */
+  const pinSource = useRun
+    ? `WRF ${dataRun?.nest && wrfNestQ.data && insideBbox(wrfNestQ.data.header.grid.bbox, activeCoord) ? "2 km" : "6 km"}${autoRun ? " (daily)" : ""}`
+    : globalModel.toUpperCase();
 
   const sceneNotice =
     view !== "3d"
@@ -419,6 +437,7 @@ function AtmosphericFinder() {
         onOpenWrf={() => setWrfOpen((o) => !o)}
         wrfActive={wrfOpen}
         location={location}
+        source={pinSource}
         view={view}
         onReturnTo2D={() => setView("2d")}
         onOpenSettings={() => setSettingsOpen(true)}

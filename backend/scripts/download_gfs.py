@@ -22,7 +22,9 @@ def setup():
 def cleanup_old_files():
     print("Running 7-day cleanup policy...")
     now = time.time()
-    for f in glob.glob(os.path.join(DATA_DIR, "GFS", "*.grib2*")) + glob.glob(os.path.join(DATA_DIR, "GFS", ".complete_*")):
+    for f in (glob.glob(os.path.join(DATA_DIR, "GFS", "*.grib2*"))
+              + glob.glob(os.path.join(DATA_DIR, "GFS", ".complete_*"))
+              + glob.glob(os.path.join(DATA_DIR, "GFS", "ondemand", "*", "*.grib2*"))):
         if os.stat(f).st_mtime < now - 7 * 86400:
             print(f"Deleting {f}")
             os.remove(f)
@@ -186,18 +188,22 @@ def volume_file_path(date_str, cycle, hour):
     return os.path.join(DATA_DIR, "GFS", f"gfsvol_{date_str}_t{cycle}z_f{hour:03d}.grib2")
 
 
-def fetch_gfs_volume_hour(date_str, cycle, hour):
-    """All pressure levels 50-1000 hPa with hydrometeors, plus surface fields, over a region.
-    Read by volume/gfs.py."""
-    w, s, e, n = volume_bbox()
+def fetch_gfs_volume_hour(date_str, cycle, hour, bbox=None, out_file=None, raise_errors=False):
+    """All pressure levels 50-1000 hPa with hydrometeors, plus surface fields, over a region
+    (NIMBUS_VOLUME_BBOX unless `bbox` is given). Read by volume/gfs.py. The volume API also calls
+    this on demand for places outside the pre-downloaded region."""
+    w, s, e, n = bbox or volume_bbox()
     file_name = f"gfs.t{cycle}z.pgrb2.0p25.f{hour:03d}"
     levels = "".join(f"&lev_{p}_mb=on" for p in VOLUME_LEVELS_HPA)
     levels += "&lev_surface=on&lev_2_m_above_ground=on&lev_10_m_above_ground=on&lev_entire_atmosphere=on"
     variables = "".join(f"&var_{v}=on" for v in VOLUME_VARS)
+    # NOMADS takes 0..360; a box across the 0 deg meridian must keep signed longitudes instead
+    # (-4.25..4.25 works, 355.75..4.25 returns nothing).
+    left, right = (w, e) if w < 0 <= e else (w % 360, e % 360)
     url = (f"{NOMADS_BASE}?file={file_name}{levels}{variables}"
-           f"&subregion=&leftlon={w % 360}&rightlon={e % 360}&toplat={n}&bottomlat={s}"
+           f"&subregion=&leftlon={left}&rightlon={right}&toplat={n}&bottomlat={s}"
            f"&dir=%2Fgfs.{date_str}%2F{cycle}%2Fatmos")
-    out_file = volume_file_path(date_str, cycle, hour)
+    out_file = out_file or volume_file_path(date_str, cycle, hour)
     os.makedirs(os.path.dirname(out_file), exist_ok=True)
     tmp = out_file + ".part"
     try:
@@ -211,6 +217,8 @@ def fetch_gfs_volume_hour(date_str, cycle, hour):
         print(f"Volume download failed for f{hour:03d}: {e}")
         if os.path.exists(tmp):
             os.remove(tmp)
+        if raise_errors:
+            raise
         return None
 
 

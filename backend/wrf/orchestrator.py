@@ -321,6 +321,12 @@ def _finish(job_id: str, exit_code: int) -> None:
         return
     _update(job_id, only_if=("RUNNING",), status="COMPLETED", progress=100.0, finished_at=get_utc_now(),
             output_path=run_dir, error_msg=None)
+    try:
+        from wrf import daily
+
+        daily.after_success(job_id)  # a daily run deletes the earlier days' GFS seeds
+    except Exception:  # noqa: BLE001 - housekeeping must not fail a finished run
+        logger.exception("Daily-run cleanup failed for %s", job_id)
 
 
 # ── Housekeeping ───────────────────────────────────────────────────────────

@@ -54,8 +54,10 @@ export interface RainbowDraw {
 /** The weather the scene draws: a 3D volume when there is one, and the surface fields for heatmaps. */
 export interface SceneData {
   volume: Volume | null;
-  /** A WRF run's ~2 km nest; drawn inside `volume` where it covers it. */
+  /** A volume drawn inside `volume` where it covers it (a WRF run inside GFS, or a WRF run's
+   *  ~2 km nest inside its parent), and a second one inside that (the run's ~2 km nest). */
   volumeNest?: Volume | null;
+  volumeNest2?: Volume | null;
   surface: SurfaceFields | null;
 }
 

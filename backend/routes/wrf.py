@@ -131,6 +131,33 @@ async def submit_wrf_run(request: WRFSubmitRequest, db: Session = Depends(get_db
     }
 
 
+class DailyLocation(BaseModel):
+    center_lat: float = Field(ge=-70, le=70)
+    center_lon: float = Field(ge=-180, le=180)
+
+
+@router.get("/daily")
+async def get_daily():
+    """The standing location for the daily WRF run and its recent runs."""
+    from wrf import daily
+
+    return daily.status()
+
+
+@router.post("/daily/location", dependencies=[Depends(require_wrf_auth)])
+async def set_daily_location(req: DailyLocation):
+    """Set the place the daily WRF run covers (password in the X-WRF-Password header). It stays
+    until a new location is sent; a run for today's cycle is queued straight away."""
+    from wrf import daily
+
+    errors = daily.validate_location(req.center_lat, req.center_lon)
+    if errors:
+        raise HTTPException(status_code=400, detail="; ".join(errors))
+    state = daily.save_location(req.center_lat, req.center_lon)
+    job_id = daily.ensure_daily_run()
+    return {"location": state, "job_id": job_id}
+
+
 @router.get("/domains")
 async def list_domains(db: Session = Depends(get_db)):
     rows = db.query(WrfDomains).order_by(WrfDomains.created_ts.desc()).all()

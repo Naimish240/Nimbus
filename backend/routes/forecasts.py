@@ -49,14 +49,15 @@ async def get_forecast_times(model: str):
     """
     The cycle served for this source and the valid times available in it. `complete` is false
     while the newest cycle is still downloading (the API then serves what is on disk).
-    `volume_valid_times` lists the times that have 3D data (GFS only; see /volume/{source}).
+    `volume_valid_times` lists the times that have 3D data (every GFS hour; see /volume/{source}).
     """
     source = ff.validate_source(model)
     cycle = ff.latest_cycle(source)
     if cycle is None or not cycle.files:
         raise HTTPException(status_code=404, detail="No forecast data available")
-    vol = ff.latest_cycle(source, volume=True) if source == "gfs" else None
-    vol_times = [ff.iso(vol.valid_time(h)) for h in vol.hours] if vol and vol.init == cycle.init else []
+    # GFS has 3D data for every hour anywhere: outside the pre-downloaded region the volume API
+    # fetches the box it needs from NOMADS (see routes/volume.py).
+    vol_times = [ff.iso(cycle.valid_time(h)) for h in cycle.hours] if source == "gfs" else []
     return {
         "model": source,
         "init_time": ff.iso(cycle.init),

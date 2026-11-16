@@ -4,13 +4,15 @@ import { toast } from "sonner";
 import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import {
   cancelWrfJob,
+  setDailyLocation,
   submitWrfRun,
+  wrfDailyQuery,
   wrfEstimateQuery,
   wrfJobsQuery,
   wrfLimitsQuery,
   wrfLogsQuery,
 } from "@/lib/api";
-import type { WrfJob, WrfStatus } from "@/lib/api-types";
+import type { WrfDaily, WrfJob, WrfStatus } from "@/lib/api-types";
 import {
   defaultDraft,
   dxChoices,
@@ -167,6 +169,80 @@ function JobRow({
 }
 
 /** Side panel for WRF: plan a run (the box on the map follows these settings) and watch jobs. */
+/** The daily run: one place, set by the owner with the WRF password, forecast every day. Anyone
+ *  can still pin anywhere; outside this run's area the app shows GFS. */
+function DailySection({
+  daily,
+  loading,
+  pinned,
+  canSubmit,
+  pending,
+  onUsePin,
+}: {
+  daily: WrfDaily | undefined;
+  loading: boolean;
+  pinned: { lat: number; lon: number };
+  canSubmit: boolean;
+  pending: boolean;
+  onUsePin: () => void;
+}) {
+  if (loading) {
+    return (
+      <p className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
+      </p>
+    );
+  }
+  const loc = daily?.location;
+  return (
+    <div className="flex flex-col gap-3 font-mono text-xs">
+      <p className="text-muted-foreground">
+        A {daily?.hours ?? 24} h WRF forecast (6 km, with a 2 km nest over the centre) is made every
+        day from the {String(daily?.cycle_hour ?? 0).padStart(2, "0")}Z GFS for one place. Inside
+        its area the app shows it automatically; everywhere else it shows GFS.
+      </p>
+      <div className="rounded-xl bg-white/[0.06] p-3">
+        <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Location</div>
+        <div className="mt-1 text-sm font-bold">
+          {loc ? `${loc.center_lat.toFixed(2)}°N · ${loc.center_lon.toFixed(2)}°E` : "Not set"}
+        </div>
+        {loc && <div className="text-[10px] text-muted-foreground">since {loc.set_at}</div>}
+      </div>
+      <button
+        type="button"
+        onClick={onUsePin}
+        disabled={!canSubmit}
+        className="rounded-xl bg-primary px-3 py-2 font-bold text-primary-foreground disabled:opacity-40"
+      >
+        {pending
+          ? "Setting…"
+          : `Use the pin (${pinned.lat.toFixed(2)}°N, ${pinned.lon.toFixed(2)}°E)`}
+      </button>
+      {!canSubmit && !pending && (
+        <p className="text-[11px] text-muted-foreground">
+          Enter the WRF password below to change it.
+        </p>
+      )}
+      {(daily?.runs ?? []).length > 0 && (
+        <div className="flex flex-col gap-1">
+          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
+            Recent days
+          </div>
+          {daily!.runs.map((r) => (
+            <div key={r.id} className="flex justify-between rounded-lg bg-white/[0.04] px-2 py-1">
+              <span>{r.init_time}</span>
+              <span>
+                {r.status}
+                {r.status === "RUNNING" ? ` ${Math.round(r.progress ?? 0)}%` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function WrfPanel({
   draft,
   onDraft,
@@ -186,7 +262,7 @@ export function WrfPanel({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<"new" | "jobs">("new");
+  const [tab, setTab] = useState<"daily" | "new" | "jobs">("daily");
   const [password, setPassword] = usePassword();
   const limitsQ = useQuery(wrfLimitsQuery());
   const jobsQ = useQuery(wrfJobsQuery());
@@ -220,6 +296,18 @@ export function WrfPanel({
     onError: (e: Error) => toast.error("Run not accepted", { description: e.message }),
   });
 
+  const dailyQ = useQuery(wrfDailyQuery());
+  const setDaily = useMutation({
+    mutationFn: () => setDailyLocation(password, pinned.lat, pinned.lon),
+    onSuccess: () => {
+      toast.success("Daily WRF location set", {
+        description: "Today's run is queued; it repeats every day until you set a new place.",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["wrf"] });
+    },
+    onError: (e: Error) => toast.error("Location not accepted", { description: e.message }),
+  });
+
   const set = (patch: Partial<WrfDraft>) => draft && onDraft({ ...draft, ...patch });
   const jobs = jobsQ.data ?? [];
   const activeCount = jobs.filter((j) => j.status === "QUEUED" || j.status === "RUNNING").length;
@@ -238,14 +326,18 @@ export function WrfPanel({
         </button>
       </div>
       <div className="flex gap-1 px-3 pt-3 font-mono text-xs">
-        {(["new", "jobs"] as const).map((t) => (
+        {(["daily", "new", "jobs"] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
             className={`flex-1 rounded-lg px-3 py-1.5 font-bold ${tab === t ? "bg-primary text-primary-foreground" : "bg-white/[0.06] text-muted-foreground hover:text-foreground"}`}
           >
-            {t === "new" ? "New run" : `Runs${activeCount ? ` (${activeCount} active)` : ""}`}
+            {t === "daily"
+              ? "Daily"
+              : t === "new"
+                ? "New run"
+                : `Runs${activeCount ? ` (${activeCount} active)` : ""}`}
           </button>
         ))}
       </div>
@@ -255,6 +347,15 @@ export function WrfPanel({
           <p className="rounded-lg bg-red-500/10 p-3 font-mono text-xs text-red-200">
             WRF is unavailable: {limitsQ.error.message}
           </p>
+        ) : tab === "daily" ? (
+          <DailySection
+            daily={dailyQ.data}
+            loading={dailyQ.isPending}
+            pinned={pinned}
+            canSubmit={Boolean(password) && !setDaily.isPending}
+            pending={setDaily.isPending}
+            onUsePin={() => setDaily.mutate()}
+          />
         ) : tab === "new" ? (
           !limits || !draft ? (
             <p className="flex items-center gap-2 font-mono text-xs text-muted-foreground">

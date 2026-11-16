@@ -11,6 +11,7 @@ import type {
   LatLon,
   ProfileResponse,
   TimesResponse,
+  WrfDaily,
 } from "@/lib/api-types";
 
 /** An API failure with the backend's `detail` message when it sent one. */
@@ -166,6 +167,15 @@ export const wrfRunsQuery = () =>
     retry,
   });
 
+/** The standing location of the daily WRF run and its recent runs. */
+export const wrfDailyQuery = () =>
+  queryOptions({
+    queryKey: ["wrf", "daily"] as const,
+    queryFn: ({ signal }) => getJson<WrfDaily>("/wrf/daily", signal),
+    refetchInterval: 30_000,
+    retry,
+  });
+
 export const wrfLogsQuery = (jobId: string, active: boolean) =>
   queryOptions({
     queryKey: ["wrf", "logs", jobId] as const,
@@ -202,6 +212,14 @@ async function postWrf<T>(path: string, password: string, body?: unknown): Promi
 
 export const submitWrfRun = (password: string, req: WrfSubmit) =>
   postWrf<{ job_id: string; estimated_minutes: number }>("/wrf/submit", password, req);
+
+/** Set where the daily WRF run goes (needs the WRF password); a run for today is queued. */
+export const setDailyLocation = (password: string, lat: number, lon: number) =>
+  postWrf<{ location: WrfDaily["location"]; job_id: string | null }>(
+    "/wrf/daily/location",
+    password,
+    { center_lat: lat, center_lon: lon },
+  );
 
 export const cancelWrfJob = (password: string, jobId: string) =>
   postWrf<{ status: string }>(`/wrf/jobs/${jobId}/cancel`, password);

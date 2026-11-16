@@ -162,3 +162,11 @@ export interface LatLon {
   lat: number;
   lon: number;
 }
+
+/** GET /wrf/daily: the owner's standing location for the daily WRF run, and its recent runs. */
+export interface WrfDaily {
+  location: { center_lat: number; center_lon: number; set_at: string } | null;
+  hours: number;
+  cycle_hour: number;
+  runs: WrfJob[];
+}

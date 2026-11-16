@@ -43,6 +43,17 @@ MISFIRE_GRACE_S = 6 * 3600
 STALE_AFTER_S = 30 * 3600
 
 
+def run_daily_wrf():
+    """Queue today's WRF run for the standing location (see wrf/daily.py)."""
+    try:
+        from wrf import daily
+
+        job = daily.ensure_daily_run()
+        logger.info("Daily WRF: %s", f"run {job}" if job else "no location set, nothing to do")
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error queuing the daily WRF run: {e}", exc_info=True)
+
+
 def _is_data_dir_empty(path: str) -> bool:
     """Return True if *path* has no .grib2 files, or only ones older than STALE_AFTER_S."""
     if not os.path.isdir(path):
@@ -98,6 +109,17 @@ def start_scheduler():
         coalesce=True,
     )
 
+    # Daily WRF: after the 00Z GFS cycle is on NOMADS (about 04:30 UTC).
+    scheduler.add_job(
+        run_daily_wrf,
+        trigger=CronTrigger(hour="4", minute=45, timezone="UTC"),
+        id="daily_wrf_job",
+        name="Daily WRF run for the standing location",
+        replace_existing=True,
+        misfire_grace_time=12 * 3600,
+        coalesce=True,
+    )
+
     scheduler.start()
     logger.info("Forecast Download Scheduler started successfully.")
     for job in scheduler.get_jobs():
@@ -105,6 +127,8 @@ def start_scheduler():
 
     # Kick off an immediate download if data dirs are empty (e.g. fresh container)
     _bootstrap_downloads()
+    # And today's WRF run, if it was missed (the job is skipped when it already exists).
+    threading.Thread(target=run_daily_wrf, name="daily-wrf-bootstrap", daemon=True).start()
 
 
 def stop_scheduler():

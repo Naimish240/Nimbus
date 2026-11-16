@@ -35,9 +35,24 @@ DEFAULT_ORIGINS = [
 ]
 
 
+# backend/.env (override with NIMBUS_ENV_FILE). The WRF password is read from it on every check,
+# so changing it there takes effect without a restart; the environment is the fallback.
+ENV_FILE = os.getenv("NIMBUS_ENV_FILE") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+
+
+def _password_from_env_file() -> str:
+    try:
+        from dotenv import dotenv_values
+
+        return (dotenv_values(ENV_FILE).get("WRF_RUN_PASSWORD") or "").strip()
+    except Exception:  # noqa: BLE001 - unreadable file: fall back to the environment
+        return ""
+
+
 def require_wrf_password() -> str:
-    """The configured WRF password, or RuntimeError if it is unset, short, or the leaked default."""
-    value = os.getenv("WRF_RUN_PASSWORD", "")
+    """The configured WRF password (backend/.env first, then the environment), or RuntimeError if
+    it is unset, short, or the leaked default."""
+    value = _password_from_env_file() or os.getenv("WRF_RUN_PASSWORD", "")
     if not value:
         raise RuntimeError(
             "WRF_RUN_PASSWORD is not set. Set it to a random secret, for example: "
