@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's background (src/styles.css, oklch(0.12 0.01 250)): behind the status and
+         navigation bars, so they read as part of the app. -->
+    <color name="nimbus_shell">#090D12</color>
+</resources>

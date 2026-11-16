@@ -17,6 +17,14 @@ const config: CapacitorConfig = {
     ? { androidScheme: "https", cleartext: false, allowNavigation: [serverHost] }
     : { androidScheme: "http", cleartext: true, allowNavigation: ["*"] },
   plugins: {
+    // Android 15+ draws apps edge to edge, behind the status and navigation bars. Without
+    // viewport-fit=cover in index.html, "native" fits the page between the bars on every WebView
+    // version; the bars show the window background (styles.xml) with light icons.
+    SystemBars: {
+      insetsHandling: "native",
+      initialViewportFitValueHint: "auto",
+      style: "DARK",
+    },
     CapacitorHttp: {
       enabled: true,
     },
