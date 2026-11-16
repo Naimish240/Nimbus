@@ -11,17 +11,25 @@ services:
       - PYTHONUNBUFFERED=1
       - DB_PATH=db/forecasts.db
       - WRF_RUN_PASSWORD=${WRF_RUN_PASSWORD:?set WRF_RUN_PASSWORD in .env or the stack environment}
+      # Behind a reverse proxy (TLS for nimbus-server.wayhike.com), list its address or network so
+      # rate limits see the real client address, e.g. 172.16.0.0/12 for a proxy on a Docker network.
       - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
       # WRF runs start sibling containers, so the Docker daemon must be told where the data
       # directory is ON THE HOST (an absolute path, or the name of a volume mounted at /app/data).
       # The Docker API is reached through the socket proxy below, never through the raw socket.
       - DOCKER_HOST=tcp://docker-proxy:2375
-      - HOST_DATA_DIR=${HOST_DATA_DIR:-}
+      # REQUIRED for WRF: the absolute path of ./data on the host, e.g. /srv/nimbus/backend/data
+      - HOST_DATA_DIR=${HOST_DATA_DIR:?set HOST_DATA_DIR to the absolute host path of ./data}
       - WRF_IMAGE=${WRF_IMAGE:-ncar/iwrf:20241203}
       - WRF_NPROCS=${WRF_NPROCS:-4}
       - WRF_MEM_LIMIT=${WRF_MEM_LIMIT:-8g}
       - WRF_SHM_SIZE=${WRF_SHM_SIZE:-4G}
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173,http://localhost,capacitor://localhost,http://192.168.1.4:5173,http://192.168.1.4:8000,https://nimbus-server.wayhike.com,null}
+      # The daily run: 24 h from the 00Z GFS cycle over the location set with the WRF password.
+      - WRF_MAX_HOURS=${WRF_MAX_HOURS:-24}
+      - WRF_DAILY_HOURS=${WRF_DAILY_HOURS:-24}
+      # Browser origins allowed to call the API, besides localhost and the Android app (built in):
+      # add the web frontend's public URL here, e.g. https://nimbus.example.com
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://nimbus-server.wayhike.com}
     volumes:
       # Persist forecast datasets and database
       - ./data:/app/data

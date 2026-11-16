@@ -1,6 +1,10 @@
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # Where the web app calls the API (baked in at build time).
+        - VITE_API_URL=${VITE_API_URL:-https://nimbus-server.wayhike.com}
     ports:
       - "3050:80"
     restart: unless-stopped
