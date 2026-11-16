@@ -77,3 +77,6 @@ venv.bak/
 
 # Cesium runtime assets, copied from node_modules by frontend/scripts/copy-cesium.mjs
 frontend/public/cesium/
+
+# Built Android packages
+*.apk
