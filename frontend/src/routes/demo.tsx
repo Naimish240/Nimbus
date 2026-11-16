@@ -5,6 +5,7 @@ import {
   Camera,
   Clock,
   Cloud,
+  CloudFog,
   CloudRain,
   Crosshair,
   Droplets,
@@ -55,6 +56,26 @@ const TIME_PRESETS = [
   { label: "Night", time: 1380, desc: "23:00 · Deep night sky, internal lightning cloud flashes" },
 ];
 
+/** Ground fog for the demo. `density` is the Cesium-style value WeatherGlobe takes (0.0002 clear,
+ *  0.002 dense); the volume shader turns it into a ~200 m deep fog layer on the ground. "Forecast"
+ *  leaves it to the data: fog forms where the 2 m humidity is 96 % or more. */
+const FOG_PRESETS: { label: string; density: number | null; vis: string; desc: string }[] = [
+  {
+    label: "Forecast",
+    density: null,
+    vis: "from data",
+    desc: "Fog only where the forecast air is saturated",
+  },
+  { label: "Mist", density: 0.0006, vis: "~2 km", desc: "Thin mist: the far ground fades" },
+  { label: "Fog", density: 0.0012, vis: "~800 m", desc: "Radiation fog filling the low ground" },
+  {
+    label: "Dense",
+    density: 0.002,
+    vis: "~300 m",
+    desc: "Thick fog bank; from above, a sea of fog",
+  },
+];
+
 const PRECIP_PRESETS = [
   { label: "Drizzle", intensity: 0.35, rate: "1.5 mm/h", desc: "Fine misty rain, subtle curtains" },
   {
@@ -96,6 +117,7 @@ function DemoScreen() {
   const [precipActive, setPrecipActive] = useState(true);
   const [precipIntensity, setPrecipIntensity] = useState(1.2);
   const [isSnow, setIsSnow] = useState(false);
+  const [fogDensity, setFogDensity] = useState<number | null>(0.0012);
 
   // Lightning & Rainbow interactive state
   const [lightningActive, setLightningActive] = useState(true);
@@ -322,6 +344,7 @@ function DemoScreen() {
           forceRainbow={rainbowActive}
           precipIntensity={precipActive && layerToggles.rain ? precipIntensity : 0}
           isSnow={isSnow}
+          fogDensity={fogDensity}
           onFeature={() => {}}
           onLocation={setLocation}
         />
@@ -612,6 +635,45 @@ function DemoScreen() {
               </div>
             </div>
           )}
+        </div>
+
+        {/* Ground Fog Card */}
+        <div className="glass-sheet p-4 rounded-2xl border border-slate-300/30 shadow-2xl backdrop-blur-xl">
+          <div className="flex items-center gap-2 mb-2">
+            <CloudFog className="h-4 w-4 text-slate-200" />
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                Ground Fog
+              </h3>
+              <p className="text-[10px] text-white/60 font-mono">
+                ~200 m deep layer on the terrain, uneven top
+              </p>
+            </div>
+          </div>
+          <div className="space-y-2 pt-2 border-t border-white/10">
+            <div className="grid grid-cols-4 gap-1">
+              {FOG_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  onClick={() => setFogDensity(p.density)}
+                  className={`px-1.5 py-1 rounded-md text-[9px] font-mono border transition-all text-center ${
+                    fogDensity === p.density
+                      ? "bg-slate-300/25 border-slate-200 text-white font-bold"
+                      : "bg-white/5 border-white/10 text-white/70 hover:bg-white/10 hover:text-white"
+                  }`}
+                  title={p.desc}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-between text-[10px] font-mono text-white/70">
+              <span>Visibility in the fog:</span>
+              <span className="font-bold text-white">
+                {FOG_PRESETS.find((p) => p.density === fogDensity)?.vis ?? "–"}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* Sun & Atmospheric Engine Card (Time of Day) */}

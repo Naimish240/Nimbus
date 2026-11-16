@@ -13,6 +13,7 @@ from database.database import Base, engine
 import routes.forecasts as forecasts
 import routes.wrf as wrf
 import routes.volume as volume_routes
+import routes.point as point_routes
 
 # Initialize logging before anything else
 setup_logging()
@@ -50,6 +51,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 
 # Routes
+app.include_router(point_routes.router)  # /forecasts/point, before the /forecasts/{model} routes
 app.include_router(forecasts.router)
 app.include_router(wrf.router)
 app.include_router(volume_routes.router)

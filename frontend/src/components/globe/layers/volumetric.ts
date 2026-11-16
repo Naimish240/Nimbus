@@ -766,7 +766,13 @@ void main() {
   // Optical rainbow: only where sunlit rain is in view, and only when the forecast allows one.
   if (u_rainbow > 0.5) {
     float rain = 1.0 - exp(-length(rainLight) * 600.0);
-    col += rainbowResponse(rd, L) * rain * 0.025;
+    // Seen from the ground a rainbow is an arch: the ground hides the lower part of the circle.
+    // The camera usually flies above the pin, where sunlit rain below the horizon would close
+    // the circle (as from an aircraft), so the bow is cut at the horizontal, as a person standing
+    // at the pin sees it. With the sun above 42 deg the whole bow is below it: no rainbow.
+    float elev = dot(rd, normalize(ro));
+    float aboveHorizon = smoothstep(-0.004, 0.012, elev);
+    col += rainbowResponse(rd, L) * rain * aboveHorizon * 0.025;
   }
 
   vec3 ldr = aces(col * EXPOSURE);

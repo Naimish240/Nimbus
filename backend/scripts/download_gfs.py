@@ -28,6 +28,16 @@ def cleanup_old_files():
         if os.stat(f).st_mtime < now - 7 * 86400:
             print(f"Deleting {f}")
             os.remove(f)
+    # Point cubes: keep those of cycles whose GRIB files are still on disk.
+    try:
+        from utils import point_cube
+        gfs = os.path.join(DATA_DIR, "GFS")
+        keep = sorted({m.group(1) + m.group(2) for m in
+                       (point_cube._GFS_RE.match(os.path.basename(f)) for f in glob.glob(os.path.join(gfs, "gfs_*.grib2")))
+                       if m})
+        point_cube.cleanup(gfs, keep)
+    except Exception as pc_e:
+        print(f"Point cube cleanup failed (non-fatal): {pc_e}")
     # Processed volumes (routes/volume.py) are derived from the files above.
     for f in glob.glob(os.path.join(DATA_DIR, "volume_cache", "*", "*", "*")):
         if os.path.isfile(f) and os.stat(f).st_mtime < now - 7 * 86400:
@@ -152,6 +162,12 @@ def fetch_gfs_hour(date_str, cycle, hour):
             cfgrib.open_datasets(out_file)
         except Exception as idx_e:
             print(f"Index generation failed (non-fatal): {idx_e}")
+        # Point cube for the forecast screen (fast hourly series at any place).
+        try:
+            from utils import point_cube
+            point_cube.build_cube(out_file)
+        except Exception as pc_e:
+            print(f"Point cube failed (non-fatal): {pc_e}")
 
         return out_file
     except urllib.error.HTTPError as e:

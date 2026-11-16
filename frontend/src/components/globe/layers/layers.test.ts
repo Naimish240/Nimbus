@@ -3,7 +3,7 @@ import { cloudAlpha, cloudLevelCells } from "@/components/globe/layers/clouds";
 import { domainBox } from "@/components/globe/layers/domain";
 import { rainColumns } from "@/components/globe/layers/rain";
 import { nearestIndex, sliceCells } from "@/components/globe/layers/slice";
-import { windArrows, WIND_HEIGHTS_M } from "@/components/globe/layers/wind";
+import { ARROW_AGL_M, GRID, windAt, windColor, windField } from "@/components/globe/layers/wind";
 import { columnLonLat, gridOutline, nearestLevel } from "@/components/globe/volume-math";
 import { gfsVolume, syntheticVolume, wrfVolume, zeros3 } from "@/test-fixtures/volumes";
 
@@ -64,37 +64,36 @@ describe("rainColumns", () => {
   });
 });
 
-describe("windArrows", () => {
-  it("draws arrows at the real heights, scaled by the exaggeration, and skips cells under ground", () => {
-    const v = gfsVolume();
-    const arrows = windArrows(v, 8);
-    expect(arrows.length).toBeGreaterThan(100);
-    const heights = [...new Set(arrows.map((a) => a.positions[2]))].sort((a, b) => a! - b!);
-    const expected = [
-      ...new Set(
-        WIND_HEIGHTS_M.map((h) => v.header.levels_m[nearestLevel(v.header.levels_m, h)]! * 8),
-      ),
-    ];
-    expect(heights).toEqual(expected.sort((a, b) => a - b));
-    expect(arrows.every((a) => a.positions.length === 15)).toBe(true); // shaft + two barbs
+describe("wind arrows", () => {
+  const center = { lon: 0, lat: 0 };
+  const flat = (nx: number, ny: number, u: number, v: number) =>
+    syntheticVolume(nx, ny, LEVELS, {
+      u: new Float32Array(nx * ny * LEVELS.length).fill(u),
+      v: new Float32Array(nx * ny * LEVELS.length).fill(v),
+    });
+
+  it("draws the old 16 x 16 field around the pin, coloured by speed", () => {
+    const vol = gfsVolume();
+    const [w, s, e, n] = vol.header.grid.bbox;
+    const arrows = windField(
+      { volume: vol, surface: null },
+      { lon: (w + e) / 2, lat: (s + n) / 2 },
+    );
+    expect(arrows.length).toBeGreaterThan(0);
+    expect(arrows.length).toBeLessThanOrEqual(GRID * GRID);
+    expect(windColor(3)).toBe("#34d399");
+    expect(windColor(20)).toBe("#f43f5e");
   });
 
-  it("points downwind: the arrow head is east of the tail for a westerly", () => {
-    const nx = 2,
-      ny = 2;
-    const u = new Float32Array(nx * ny * 5).fill(10);
-    const w = new Float32Array(nx * ny * 5);
-    const v = syntheticVolume(nx, ny, LEVELS, { u, v: w });
-    const a = windArrows(v, 1)[0]!.positions;
-    expect(a[3]!).toBeGreaterThan(a[0]!); // head lon > tail lon
-    expect(a[4]!).toBeCloseTo(a[1]!, 6);
+  it("samples the wind just above the model ground, between levels", () => {
+    const vol = flat(2, 2, 10, 0);
+    const uv = windAt(vol, { x: 0, y: 0 }, ARROW_AGL_M);
+    expect(uv?.[0]).toBeCloseTo(10, 3);
+    expect(uv?.[1]).toBeCloseTo(0, 3);
   });
 
   it("does not draw calm air", () => {
-    const nx = 2,
-      ny = 2;
-    const v = syntheticVolume(nx, ny, LEVELS, { u: zeros3(nx, ny, 5), v: zeros3(nx, ny, 5) });
-    expect(windArrows(v, 1)).toEqual([]);
+    expect(windField({ volume: flat(2, 2, 0, 0), surface: null }, center)).toEqual([]);
   });
 });
 

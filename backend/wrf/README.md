@@ -100,6 +100,25 @@ Restarting the backend is safe: `recover_jobs()` re-attaches to a container that
 fails a run whose container is gone, and re-queues jobs that had not started. The newest
 `WRF_KEEP_RUNS` finished runs keep their files; older ones are deleted and shown as `EXPIRED`.
 
+## The daily run, and the forecast at any place
+
+The server runs one forecast a day for one standing location (`wrf/daily.py`):
+
+- the location is set with `POST /wrf/daily/location` (header `X-WRF-Password`, checked against
+  `WRF_RUN_PASSWORD` in `backend/.env`, read on each request) and kept in `data/wrf_daily.json`
+  until a new one is sent;
+- at 04:45 UTC (and at startup, if the day's run is missing) a run is queued from that day's
+  **00Z** GFS cycle for **24 h** (`WRF_DAILY_HOURS`, capped by `WRF_MAX_HOURS`): 6 km parent,
+  ~2 km nest over the location;
+- once it completes, the GFS seeds of earlier daily runs are deleted.
+
+Every other place, for every user, is GFS: the 3D view fetches the GFS volume for any box
+(`routes/volume.py`), and `GET /forecasts/point?lat=&lon=` gives the hourly forecast at a pin,
+each hour from the best model covering it: the daily run's 2 km nest, then its 6 km parent, then
+GFS interpolated from the four nearest 0.25° points (`routes/point.py`). GFS points are read from
+per-hour float16 "point cubes" (`utils/point_cube.py`, ~16 MB each), built when an hour is
+downloaded, so a series is ~50 small reads instead of 49 GRIB scans.
+
 ## Deploying: Docker access and what to expose
 
 The backend starts WRF containers through the Docker API. `backend/docker-compose.yml` does not mount

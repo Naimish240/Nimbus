@@ -25,6 +25,7 @@ import {
 } from "@/lib/sources";
 import { extentKm, framingRange, type WrfDraft } from "@/lib/wrf";
 import { WrfPanel } from "@/components/home/WrfPanel";
+import { ForecastPanel } from "@/components/home/ForecastPanel";
 import { boxAround, surfaceFromGrid, surfaceFromVolume } from "@/lib/fields";
 import { DEFAULT_CAMERA } from "@/components/globe/scene";
 import type { SliceAxis } from "@/components/globe/types";
@@ -122,6 +123,7 @@ function AtmosphericFinder() {
   });
   const [forecastModel, setForecastModel] = useState<Source>(loadModel);
   const [wrfOpen, setWrfOpen] = useState(false);
+  const [forecastOpen, setForecastOpen] = useState(false);
   const [wrfDraft, setWrfDraft] = useState<WrfDraft | null>(null);
   const [frame, setFrame] = useState<{ range: number; nonce: number } | null>(null);
 
@@ -434,8 +436,16 @@ function AtmosphericFinder() {
       <div className="atmosphere-vignette pointer-events-none absolute inset-0" />
 
       <AppHeader
-        onOpenWrf={() => setWrfOpen((o) => !o)}
+        onOpenWrf={() => {
+          setForecastOpen(false);
+          setWrfOpen((o) => !o);
+        }}
         wrfActive={wrfOpen}
+        onOpenForecast={() => {
+          setWrfOpen(false);
+          setForecastOpen((o) => !o);
+        }}
+        forecastActive={forecastOpen}
         location={location}
         source={pinSource}
         view={view}
@@ -445,7 +455,9 @@ function AtmosphericFinder() {
 
       <SceneNotice message={sceneNotice} />
 
-      {view === "2d" && !selectedProfile && !wrfOpen && <HowToPanel onRunTour={handleRunTour} />}
+      {view === "2d" && !selectedProfile && !wrfOpen && !forecastOpen && (
+        <HowToPanel onRunTour={handleRunTour} />
+      )}
 
       {selectedProfile && (
         <PinnedProfilePanel
@@ -515,6 +527,8 @@ function AtmosphericFinder() {
           onPage={setBottomPage}
         />
       )}
+
+      {forecastOpen && <ForecastPanel point={activeCoord} onClose={() => setForecastOpen(false)} />}
 
       {wrfOpen && (
         <WrfPanel

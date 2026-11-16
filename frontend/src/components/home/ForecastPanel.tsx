@@ -1,0 +1,330 @@
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudMoon,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
+  Cloudy,
+  Droplets,
+  Eye,
+  Gauge,
+  Haze,
+  Loader2,
+  Moon,
+  Sun,
+  Thermometer,
+  Umbrella,
+  Wind,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { pointForecastQuery } from "@/lib/api";
+import type { LatLon, PointHour, PointSource } from "@/lib/api-types";
+import {
+  compass,
+  conditionOf,
+  currentIndex,
+  dailySummaries,
+  feelsLike,
+  type Condition,
+} from "@/lib/conditions";
+
+const ICONS: Record<Condition["key"], [LucideIcon, LucideIcon]> = {
+  // [day, night]
+  clear: [Sun, Moon],
+  "mostly-clear": [CloudSun, CloudMoon],
+  "partly-cloudy": [CloudSun, CloudMoon],
+  "mostly-cloudy": [Cloud, Cloud],
+  overcast: [Cloudy, Cloudy],
+  fog: [CloudFog, CloudFog],
+  haze: [Haze, Haze],
+  drizzle: [CloudDrizzle, CloudDrizzle],
+  rain: [CloudRain, CloudRain],
+  "heavy-rain": [CloudRain, CloudRain],
+  snow: [CloudSnow, CloudSnow],
+  thunder: [CloudLightning, CloudLightning],
+};
+
+const ICON_TINT: Partial<Record<Condition["key"], string>> = {
+  clear: "text-amber-300",
+  "mostly-clear": "text-amber-200",
+  "partly-cloudy": "text-amber-100",
+  rain: "text-sky-300",
+  "heavy-rain": "text-sky-400",
+  drizzle: "text-sky-200",
+  snow: "text-white",
+  thunder: "text-yellow-300",
+};
+
+function CondIcon({ c, className }: { c: Condition; className?: string }) {
+  const Icon = ICONS[c.key][c.night ? 1 : 0];
+  const tint =
+    c.night && (c.key === "clear" || c.key === "mostly-clear")
+      ? "text-indigo-200"
+      : ICON_TINT[c.key];
+  return <Icon className={`${className ?? ""} ${tint ?? "text-white/80"}`} />;
+}
+
+const SOURCE_STYLE: Record<PointSource, string> = {
+  d02: "bg-emerald-500/25 text-emerald-200 border-emerald-400/40",
+  d01: "bg-sky-500/25 text-sky-200 border-sky-400/40",
+  gfs: "bg-white/10 text-white/70 border-white/20",
+};
+
+const LABEL = "font-mono text-[10px] uppercase tracking-widest text-muted-foreground";
+const deg = (t: number | null) => (t === null ? "–" : `${Math.round(t)}°`);
+const hourText = (iso: string) =>
+  new Date(Date.parse(iso)).toLocaleTimeString(undefined, { hour: "numeric" });
+const kmh = (ms: number | null) => (ms === null ? "–" : `${Math.round(ms * 3.6)} km/h`);
+
+/** Which models the series uses, in order, as "WRF 2 km until 05:30, then GFS 0.25°". */
+function sourceRuns(hours: PointHour[]) {
+  const runs: { source: PointSource; from: string; to: string }[] = [];
+  for (const h of hours) {
+    const last = runs[runs.length - 1];
+    if (last && last.source === h.source) last.to = h.time;
+    else runs.push({ source: h.source, from: h.time, to: h.time });
+  }
+  return runs;
+}
+
+function Detail({
+  icon: Icon,
+  label,
+  value,
+  sub,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: string;
+  sub?: string | undefined;
+}) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-3">
+      <div className={`${LABEL} flex items-center gap-1.5`}>
+        <Icon className="h-3 w-3" />
+        {label}
+      </div>
+      <div className="mt-1 text-lg font-semibold">{value}</div>
+      {sub && <div className="text-[11px] text-muted-foreground">{sub}</div>}
+    </div>
+  );
+}
+
+export function ForecastPanel({ point, onClose }: { point: LatLon; onClose: () => void }) {
+  const q = useQuery(pointForecastQuery(point));
+  const data = q.data;
+  const now = Date.now();
+
+  const view = useMemo(() => {
+    if (!data || !data.hours.length) return null;
+    const i = currentIndex(data.hours, now);
+    const cur = data.hours[i];
+    if (!cur) return null;
+    return {
+      cur,
+      cond: conditionOf(cur, data.lat, data.lon),
+      next: data.hours.slice(i, i + 25),
+      days: dailySummaries(data.hours, data.lat, data.lon, now),
+      runs: sourceRuns(data.hours.slice(i)),
+    };
+    // `now` changes every render; the data is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  const range = useMemo(() => {
+    const t = view?.days.flatMap((d) => [d.lo, d.hi]).filter((v): v is number => v !== null) ?? [];
+    return t.length ? { min: Math.min(...t), max: Math.max(...t) } : { min: 0, max: 1 };
+  }, [view]);
+
+  return (
+    <aside className="pointer-events-auto absolute bottom-3 left-3 right-3 top-20 z-30 flex flex-col overflow-hidden rounded-3xl border border-white/25 bg-slate-900/55 text-foreground shadow-2xl backdrop-blur-3xl sm:left-auto sm:top-24 sm:w-[400px]">
+      <div className="flex items-center justify-between border-b border-white/15 px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="font-mono text-sm font-bold uppercase tracking-wider">Forecast</h2>
+          <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            {point.lat.toFixed(2)}°N {point.lon.toFixed(2)}°E
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close forecast"
+          className="rounded-lg p-1 text-muted-foreground hover:bg-white/10 hover:text-foreground"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
+        {q.isPending && (
+          <div className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading the forecast…
+          </div>
+        )}
+        {q.error && !data && <p className="py-10 text-sm text-red-300">{q.error.message}</p>}
+
+        {view && data && (
+          <>
+            {/* Now */}
+            <section className="flex items-center gap-4 py-5">
+              <CondIcon c={view.cond} className="h-16 w-16 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-5xl font-light leading-none">{deg(view.cur.t2)}</div>
+                <div className="mt-1 text-sm font-medium">{view.cond.text}</div>
+                <div className="text-xs text-muted-foreground">
+                  {view.cur.t2 !== null &&
+                    `Feels like ${deg(feelsLike(view.cur.t2, view.cur.rh2 ?? 50, view.cur.wind_speed ?? 0))}`}
+                  {view.days[0] && ` · H ${deg(view.days[0].hi)} L ${deg(view.days[0].lo)}`}
+                </div>
+              </div>
+            </section>
+
+            {/* Which model each part of the forecast comes from */}
+            <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[10px]">
+              {view.runs.map((r, k) => (
+                <span
+                  key={k}
+                  className={`rounded-full border px-2 py-0.5 font-mono ${SOURCE_STYLE[r.source]}`}
+                >
+                  {data.sources[r.source]}
+                  {view.runs.length > 1 && ` · ${hourText(r.from)}–${hourText(r.to)}`}
+                </span>
+              ))}
+            </div>
+
+            {/* Hourly */}
+            <section className="rounded-2xl border border-white/10 bg-white/[0.06] p-3">
+              <div className={LABEL}>Next 24 hours</div>
+              <div className="-mx-1 mt-2 flex gap-1 overflow-x-auto pb-1">
+                {view.next.map((h, k) => {
+                  const c = conditionOf(h, data.lat, data.lon);
+                  return (
+                    <div
+                      key={h.time}
+                      className="flex w-12 shrink-0 flex-col items-center gap-1 py-1"
+                    >
+                      <span className="text-[11px] text-muted-foreground">
+                        {k === 0 ? "Now" : hourText(h.time)}
+                      </span>
+                      <CondIcon c={c} className="h-5 w-5" />
+                      <span className="text-sm font-medium">{deg(h.t2)}</span>
+                      <span className="h-3 text-[10px] text-sky-300">
+                        {(h.precip ?? 0) >= 0.1 ? `${(h.precip ?? 0).toFixed(1)}` : ""}
+                      </span>
+                      <span
+                        className={`h-1 w-1 rounded-full ${h.source === "gfs" ? "bg-white/30" : h.source === "d02" ? "bg-emerald-300" : "bg-sky-300"}`}
+                        title={data.sources[h.source]}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Daily */}
+            <section className="mt-3 rounded-2xl border border-white/10 bg-white/[0.06] p-3">
+              <div className={LABEL}>Daily</div>
+              <ul className="mt-1 divide-y divide-white/10">
+                {view.days.map((d) => {
+                  const span = Math.max(1, range.max - range.min);
+                  const left = d.lo === null ? 0 : ((d.lo - range.min) / span) * 100;
+                  const width =
+                    d.lo === null || d.hi === null ? 0 : Math.max(4, ((d.hi - d.lo) / span) * 100);
+                  return (
+                    <li
+                      key={d.day}
+                      className="grid grid-cols-[5.5rem_1.5rem_2.75rem_1fr] items-center gap-2 py-2 text-sm"
+                    >
+                      <span className="truncate">{d.label}</span>
+                      <CondIcon c={d.condition} className="h-5 w-5" />
+                      <span className="text-[11px] text-sky-300">
+                        {d.precip >= 0.1 ? `${d.precip.toFixed(1)} mm` : ""}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <span className="w-7 text-right text-muted-foreground">{deg(d.lo)}</span>
+                        <span className="relative h-1.5 flex-1 rounded-full bg-white/10">
+                          <span
+                            className="absolute inset-y-0 rounded-full bg-gradient-to-r from-sky-300 via-amber-200 to-orange-400"
+                            style={{ left: `${left}%`, width: `${width}%` }}
+                          />
+                        </span>
+                        <span className="w-7">{deg(d.hi)}</span>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {view.days.some((d) => d.hours < 24) && (
+                <p className="mt-1 text-[10px] text-muted-foreground">
+                  Days at the ends cover only the hours forecast.
+                </p>
+              )}
+            </section>
+
+            {/* Details for now */}
+            <section className="mt-3 grid grid-cols-2 gap-2">
+              <Detail
+                icon={Wind}
+                label="Wind"
+                value={kmh(view.cur.wind_speed)}
+                sub={view.cur.wind_dir !== null ? `from ${compass(view.cur.wind_dir)}` : undefined}
+              />
+              <Detail
+                icon={Droplets}
+                label="Humidity"
+                value={view.cur.rh2 === null ? "–" : `${Math.round(view.cur.rh2)}%`}
+              />
+              <Detail
+                icon={Umbrella}
+                label="Precipitation"
+                value={`${(view.cur.precip ?? 0).toFixed(1)} mm/h`}
+                sub={view.days[0] ? `${view.days[0].precip.toFixed(1)} mm today` : undefined}
+              />
+              <Detail
+                icon={Cloud}
+                label="Cloud cover"
+                value={view.cur.cloud === null ? "–" : `${Math.round(view.cur.cloud)}%`}
+              />
+              <Detail
+                icon={Eye}
+                label="Visibility"
+                value={
+                  view.cur.vis === null
+                    ? "–"
+                    : view.cur.vis >= 10_000
+                      ? "10+ km"
+                      : `${(view.cur.vis / 1000).toFixed(1)} km`
+                }
+              />
+              <Detail
+                icon={Gauge}
+                label="CAPE"
+                value={view.cur.cape === null ? "–" : `${Math.round(view.cur.cape)} J/kg`}
+                sub={
+                  (view.cur.cape ?? 0) >= 1000
+                    ? "Storm energy: high"
+                    : (view.cur.cape ?? 0) >= 300
+                      ? "Storm energy: some"
+                      : "Stable"
+                }
+              />
+            </section>
+
+            <p className="mt-3 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <Thermometer className="h-3 w-3" />
+              Times in your time zone.
+              {data.gfs_init_time &&
+                ` GFS cycle ${data.gfs_init_time.slice(0, 13).replace("T", " ")}Z.`}
+            </p>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}

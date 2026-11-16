@@ -73,7 +73,15 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
   viewer.scene.skyAtmosphere.brightnessShift = -0.18;
   viewer.scene.fog.enabled = true;
   viewer.scene.fog.density = 0.0002;
-  viewer.resolutionScale = Math.max(1.0, window.devicePixelRatio || 1);
+  // Render at the screen's native resolution on desktops. Phones have 2-3x pixel ratios on
+  // small GPUs: 3x means 9x the pixels for the volumetric march, so cap them at 1.5x and let
+  // terrain and imagery tiles be a little coarser (fewer tile loads on mobile data too).
+  const phone =
+    (window.matchMedia?.("(pointer: coarse)").matches ?? false) ||
+    Math.min(window.screen?.width ?? 1e4, window.screen?.height ?? 1e4) < 700;
+  const dpr = window.devicePixelRatio || 1;
+  viewer.resolutionScale = phone ? Math.min(1.5, Math.max(1.0, dpr)) : Math.max(1.0, dpr);
+  if (phone) viewer.scene.globe.maximumScreenSpaceError = 3;
 
   // Transparent Roads & Highway Overlay Layer (ArcGIS World Transportation)
   C.ArcGisMapServerImageryProvider.fromUrl(

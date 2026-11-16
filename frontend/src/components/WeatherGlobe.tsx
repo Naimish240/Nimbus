@@ -111,7 +111,10 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
 
   const [layers] = useState(createLayers);
 
-  const [tooltipMinimized, setTooltipMinimized] = useState(false);
+  // On phones the focal-pin card starts folded to its pin, so it does not cover the sky.
+  const [tooltipMinimized, setTooltipMinimized] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768,
+  );
   const [userRainbow, setUserRainbow] = useState<boolean | null>(null);
   const [userLightning, setUserLightning] = useState<boolean | null>(null);
   const [tooltipData, setTooltipData] = useState<TooltipData | null>(() =>
@@ -350,6 +353,10 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     if (fogDensity !== null && fogDensity !== undefined) {
       v.scene.fog.enabled = fogDensity > 0;
       v.scene.fog.density = fogDensity;
+    } else {
+      // Back to the forecast: the scene's normal distance fog (see globe/scene.ts).
+      v.scene.fog.enabled = true;
+      v.scene.fog.density = 0.0002;
     }
   }, [fogDensity]);
 

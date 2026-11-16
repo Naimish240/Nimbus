@@ -27,11 +27,8 @@ DEFAULT_ORIGINS = [
     "https://localhost",
     "capacitor://localhost",
     "null",  # Android WebView sends Origin: null for local assets
-    "http://10.58.32.175:5173",
-    "http://10.58.32.175:5174",
-    "http://10.58.32.175:5175",
-    "http://10.58.32.175:5176",
-    "http://100.64.1.134:5176",
+    # LAN addresses (a phone on the same Wi-Fi) change between networks: list them in
+    # ALLOWED_ORIGINS in backend/.env, not here.
 ]
 
 

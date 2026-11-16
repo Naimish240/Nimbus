@@ -127,6 +127,14 @@ def start_scheduler():
 
     # Kick off an immediate download if data dirs are empty (e.g. fresh container)
     _bootstrap_downloads()
+    # Point cubes for GFS hours downloaded before cubes existed (forecast screen).
+    try:
+        from utils import forecast_files as ff, point_cube
+        cycle = ff.latest_cycle("gfs")
+        if cycle is not None:
+            point_cube.ensure_cubes_in_background([cycle.files[h] for h in cycle.hours])
+    except Exception:  # noqa: BLE001
+        logger.exception("Point cube bootstrap failed")
     # And today's WRF run, if it was missed (the job is skipped when it already exists).
     threading.Thread(target=run_daily_wrf, name="daily-wrf-bootstrap", daemon=True).start()
 

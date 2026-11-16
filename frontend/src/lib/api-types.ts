@@ -170,3 +170,38 @@ export interface WrfDaily {
   cycle_hour: number;
   runs: WrfJob[];
 }
+
+/** Where one hour of the point forecast came from: the daily WRF run's 2 km nest (d02) or 6 km
+ *  parent (d01), or GFS 0.25 deg. */
+export type PointSource = "d02" | "d01" | "gfs";
+
+export interface PointHour {
+  time: string;
+  source: PointSource;
+  run_id: string | null;
+  /** degC */
+  t2: number | null;
+  /** % */
+  rh2: number | null;
+  /** m/s */
+  wind_speed: number | null;
+  /** degrees, where the wind blows from */
+  wind_dir: number | null;
+  /** mm/h */
+  precip: number | null;
+  /** % */
+  cloud: number | null;
+  /** m */
+  vis: number | null;
+  /** J/kg */
+  cape: number | null;
+}
+
+/** GET /forecasts/point: the hourly forecast at one place. */
+export interface PointForecast {
+  lat: number;
+  lon: number;
+  gfs_init_time: string | null;
+  sources: Record<PointSource, string>;
+  hours: PointHour[];
+}

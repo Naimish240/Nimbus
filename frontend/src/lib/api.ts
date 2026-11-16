@@ -12,6 +12,7 @@ import type {
   ProfileResponse,
   TimesResponse,
   WrfDaily,
+  PointForecast,
 } from "@/lib/api-types";
 
 /** An API failure with the backend's `detail` message when it sent one. */
@@ -175,6 +176,22 @@ export const wrfDailyQuery = () =>
     refetchInterval: 30_000,
     retry,
   });
+
+/** The hourly forecast at a place (WRF where the daily run covers it, GFS elsewhere). The place
+ *  is rounded to ~1 km so that small pin moves share a cache entry. */
+export const pointForecastQuery = (point: LatLon) => {
+  const lat = Math.round(point.lat * 100) / 100;
+  const lon = Math.round(point.lon * 100) / 100;
+  return queryOptions({
+    queryKey: ["point", lat, lon] as const,
+    queryFn: ({ signal }) =>
+      getJson<PointForecast>(`/forecasts/point?lat=${lat}&lon=${lon}`, signal),
+    staleTime: 10 * MINUTE,
+    refetchInterval: 30 * MINUTE,
+    placeholderData: keepPreviousData,
+    retry,
+  });
+};
 
 export const wrfLogsQuery = (jobId: string, active: boolean) =>
   queryOptions({
