@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any, Dict, List
 
-from wrf.namelist_generator import PHYSICS_PRESETS
+from wrf.namelist_generator import PHYSICS_PRESETS, nest_layout
 from wrf.settings import WrfSettings
 
 MIN_DX_M, MAX_DX_M = 3000, 27000
@@ -20,11 +20,18 @@ def domain_half_width_deg(dx_m: int, n: int) -> float:
     return dx_m * n / 2 / 111_320.0
 
 
-def estimate_minutes(dx_m: int, e_we: int, e_sn: int, hours: int) -> float:
+def estimate_minutes(dx_m: int, e_we: int, e_sn: int, hours: int, nest: bool = True) -> float:
     """Rough wall-clock estimate scaled from the measured 14.5 min for 6 h at 9 km, 100 x 100.
-    Cost grows with points and with the smaller time step at finer spacing."""
+    Cost grows with points and with the smaller time step at finer spacing; the ~2 km nest that
+    every run gets is costed the same way."""
     base_per_hour = 14.5 / 6
     scale = (e_we * e_sn) / 10_000 * (9000 / dx_m)
+    if nest:
+        try:
+            n = nest_layout(dx_m, e_we, e_sn)
+            scale += (n["e_we"] * n["e_sn"]) / 10_000 * (9000 / n["dx"])
+        except ValueError:
+            pass  # too small for a nest; validate() reports it
     return round(base_per_hour * scale * hours + 4, 1)  # +4 for table / WPS overhead
 
 
@@ -66,6 +73,11 @@ def validate(config: Dict[str, Any], s: WrfSettings, now: dt.datetime | None = N
             errors.append(f"{name} must be between {MIN_POINTS_SIDE} and {MAX_POINTS_SIDE}")
     if we * sn > s.max_points:
         errors.append(f"e_we x e_sn is limited to {s.max_points} points")
+    if config.get("nest", True) and MIN_DX_M <= dx <= MAX_DX_M:
+        try:
+            nest_layout(dx, we, sn)
+        except ValueError:
+            errors.append("the domain is too small to hold the 120 km nest; use more points or a larger dx")
 
     lat, lon = float(config["center_lat"]), float(config["center_lon"])
     if not -70 <= lat <= 70:

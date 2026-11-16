@@ -52,8 +52,10 @@ def test_limits_reject(over, fragment):
 
 def test_estimate_matches_the_measured_run():
     # measured: 100 x 100 at 9 km, 6 h -> 14.5 min (the estimate adds a few minutes of overhead)
-    assert validation.estimate_minutes(9000, 100, 100, 6) == pytest.approx(18.5, abs=0.1)
-    assert validation.estimate_minutes(4500, 100, 100, 6) > 2 * 14.5
+    assert validation.estimate_minutes(9000, 100, 100, 6, nest=False) == pytest.approx(18.5, abs=0.1)
+    assert validation.estimate_minutes(4500, 100, 100, 6, nest=False) > 2 * 14.5
+    # Every run gets the ~2 km nest, which roughly triples the cost of a 9 km run.
+    assert validation.estimate_minutes(9000, 100, 100, 6) > 2.5 * 18.5
 
 
 # ── staging ─────────────────────────────────────────────────────────────────

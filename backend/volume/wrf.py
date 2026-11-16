@@ -22,7 +22,7 @@ from volume import format as vf
 from volume.vertical import G, RD_CP, interp_to_heights, rh_from_mixing_ratio
 
 _PROJ = {1: 'lambert', 2: 'polar', 3: 'mercator'}
-_TIME_RE = re.compile(r'wrfout_d01_(\d{4}-\d\d-\d\d_\d\d:\d\d:\d\d)$')
+_TIME_RE = re.compile(r'wrfout_(d0\d)_(\d{4}-\d\d-\d\d_\d\d:\d\d:\d\d)$')
 
 
 def destagger(a: np.ndarray, axis: int) -> np.ndarray:
@@ -140,19 +140,22 @@ def process_wrfout(path: str, prev_path: Optional[str] = None, bbox: Optional[Se
                      projection=proj, fields=fields, extra=extra)
 
 
-def list_wrfout(output_dir: str) -> list[str]:
-    files = [f for f in glob.glob(os.path.join(output_dir, 'wrfout_d01_*')) if _TIME_RE.search(f)]
-    return sorted(files, key=lambda f: _TIME_RE.search(f).group(1))
+def list_wrfout(output_dir: str, domain: str = 'd01') -> list[str]:
+    """A domain's wrfout files, oldest first. d01 is the parent, d02 the ~2 km nest."""
+    files = [f for f in glob.glob(os.path.join(output_dir, f'wrfout_{domain}_*'))
+             if (m := _TIME_RE.search(f)) and m.group(1) == domain]
+    return sorted(files, key=lambda f: _TIME_RE.search(f).group(2))
 
 
 def process_run(output_dir: str, out_dir: str, bbox: Optional[Sequence[float]] = None,
-                run_id: Optional[str] = None) -> list[str]:
-    """Every wrfout in a run's output directory -> <out_dir>/<YYYYMMDDTHHMMZ>.nvol.gz."""
+                run_id: Optional[str] = None, domain: str = 'd01') -> list[str]:
+    """Every wrfout of one domain -> <out_dir>/<YYYYMMDDTHHMMZ>.nvol.gz."""
     os.makedirs(out_dir, exist_ok=True)
-    files = list_wrfout(output_dir)
+    files = list_wrfout(output_dir, domain)
     written, prev = [], None
     for f in files:
         vol = process_wrfout(f, prev_path=prev, bbox=bbox, run_id=run_id)
+        vol.extra['domain'] = domain
         written.append(vf.write(vol, os.path.join(out_dir, vol.valid_time.strftime('%Y%m%dT%H%MZ') + '.nvol.gz')))
         prev = f
     return written
@@ -164,8 +167,10 @@ def main() -> None:
     p.add_argument('--out', required=True)
     p.add_argument('--bbox', type=float, nargs=4, metavar=('W', 'S', 'E', 'N'))
     p.add_argument('--run-id')
+    p.add_argument('--domain', default='d01', help='d01 (parent) or d02 (nest)')
     a = p.parse_args()
-    for path in process_run(a.output_dir, a.out, a.bbox, a.run_id or os.path.basename(os.path.dirname(os.path.abspath(a.output_dir)))):
+    run_id = a.run_id or os.path.basename(os.path.dirname(os.path.abspath(a.output_dir)))
+    for path in process_run(a.output_dir, a.out, a.bbox, run_id, a.domain):
         print(path, os.path.getsize(path))
 
 

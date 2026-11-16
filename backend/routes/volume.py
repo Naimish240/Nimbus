@@ -58,13 +58,16 @@ def _parse_bbox(raw: Optional[str]) -> tuple:
     return w, s, e, n
 
 
-def _wrf_volume(run_id: str, time: Optional[str]) -> FileResponse:
-    """A completed WRF run's volume nearest to `time`. The whole domain is returned (bbox is ignored)."""
+def _wrf_volume(run_id: str, time: Optional[str], domain: str = "d01") -> FileResponse:
+    """A completed WRF run's volume nearest to `time`, for the parent (d01) or the ~2 km nest (d02).
+    The whole domain is returned (bbox is ignored)."""
     from routes.wrf import volume_files, volume_time
 
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
         raise HTTPException(status_code=400, detail="invalid run_id")
-    files = volume_files(run_id)
+    if domain not in ("d01", "d02"):
+        raise HTTPException(status_code=400, detail="domain must be d01 or d02")
+    files = volume_files(run_id, domain)
     if not files:
         raise HTTPException(status_code=404, detail=f"No volumes for WRF run {run_id}")
     target = ff.parse_time(time)
@@ -83,11 +86,12 @@ def _wrf_volume(run_id: str, time: Optional[str]) -> FileResponse:
 @router.get("/{source}")
 def get_volume(source: str, time: Optional[str] = Query(None, description="ISO 8601 valid time; default now"),
                bbox: Optional[str] = Query(None, description="west,south,east,north"),
-               run_id: Optional[str] = Query(None, description="WRF run id (source=wrf)")):
+               run_id: Optional[str] = Query(None, description="WRF run id (source=wrf)"),
+               domain: str = Query("d01", description="WRF domain: d01 (parent) or d02 (~2 km nest)")):
     if source.lower() == "wrf":
         if not run_id:
             raise HTTPException(status_code=400, detail="source=wrf needs run_id")
-        return _wrf_volume(run_id, time)
+        return _wrf_volume(run_id, time, domain)
     source = ff.validate_source(source)
     if source != "gfs":
         raise HTTPException(status_code=404, detail=f"No 3D volume data for {source.upper()}")

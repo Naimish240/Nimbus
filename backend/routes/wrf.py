@@ -181,9 +181,11 @@ async def cancel_wrf_job(job_id: str, db: Session = Depends(get_db)):
 _VOL_NAME = re.compile(r"^(\d{8}T\d{4})Z\.nvol\.gz$")
 
 
-def volume_files(job_id: str) -> List[str]:
-    """Post-processed volumes of a run, oldest valid time first."""
+def volume_files(job_id: str, domain: str = "d01") -> List[str]:
+    """Post-processed volumes of a run's domain (d01 parent, d02 nest), oldest valid time first."""
     d = wrf_settings.volume_dir(job_id)
+    if domain != "d01":
+        d = os.path.join(d, domain)
     return sorted(f for f in glob.glob(os.path.join(d, "*.nvol.gz")) if _VOL_NAME.match(os.path.basename(f)))
 
 
@@ -209,5 +211,10 @@ async def list_completed_runs(db: Session = Depends(get_db)):
             "valid_times": [_iso(volume_time(f)) for f in files],
             "bbox": header["grid"]["bbox"],
         })
+        nest = volume_files(run.id, "d02")
+        if nest:
+            nest_header, _ = vf.read(nest[0])
+            d["nest"] = {"bbox": nest_header["grid"]["bbox"],
+                         "dx_m": nest_header["grid"]["projection"].get("dx_m")}
         out.append(d)
     return out

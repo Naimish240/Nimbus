@@ -16,7 +16,7 @@ import xarray as xr
 RANGES = {
     'T2': (200.0, 335.0),      # K
     'PSFC': (40000.0, 110000.0),  # Pa (high Himalayan terrain goes well below 600 hPa)
-    'Q2': (0.0, 0.04),         # kg/kg
+    'Q2': (-1e-3, 0.04),       # kg/kg; the MYJ 2 m diagnostic dips slightly below 0 during spin-up
     'U10': (-60.0, 60.0),      # m/s
     'V10': (-60.0, 60.0),
     'QCLOUD': (-1e-12, 0.01),  # kg/kg; WRF advection leaves ~-1e-20 round-off
@@ -28,10 +28,10 @@ RANGES = {
 }
 
 
-def check(run_output: str) -> list[str]:
-    files = sorted(glob.glob(os.path.join(run_output, 'wrfout_d01_*')))
+def check(run_output: str, domain: str = 'd01') -> list[str]:
+    files = sorted(glob.glob(os.path.join(run_output, f'wrfout_{domain}_*')))
     if not files:
-        return [f'no wrfout_d01_* files in {run_output}']
+        return [f'no wrfout_{domain}_* files in {run_output}']
     problems: list[str] = []
     prev_rain = None
     print(f'{"file":32} {"T2 min/mean/max (C)":>24} {"wind10 max":>10} {"PSFC min hPa":>12} {"rain max mm":>11} {"dBZ max":>8}')
@@ -60,7 +60,10 @@ def check(run_output: str) -> list[str]:
 
 
 if __name__ == '__main__':
-    found = check(sys.argv[1] if len(sys.argv) > 1 else '.')
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else '.'
+    found = check(out_dir)
+    if glob.glob(os.path.join(out_dir, 'wrfout_d02_*')):  # the nest
+        found += check(out_dir, 'd02')
     for p in found:
         print('FAIL', p)
     print('OK' if not found else f'{len(found)} problem(s)')

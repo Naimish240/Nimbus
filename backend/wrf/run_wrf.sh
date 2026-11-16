@@ -100,7 +100,7 @@ for f in "$WRF_DIR"/run/*; do
 done
 ln -sf "$WRF_DIR/main/real.exe" real.exe
 ln -sf "$WRF_DIR/main/wrf.exe" wrf.exe
-ln -sf "$WPS_RUN"/met_em.d01.* .
+ln -sf "$WPS_RUN"/met_em.d0* .   # every domain (d02 is the nest, when there is one)
 
 # Values that only metgrid knows. A mismatch with the namelist makes real.exe abort.
 MET_EM=$(ls met_em.d01.* | head -n 1)
@@ -144,17 +144,18 @@ fi
 
 # ---------------------------------------------------------------- summary
 mkdir -p "$RUN_DIR/output"
-mv wrfout_d01_* "$RUN_DIR/output/"
+mv wrfout_d0* "$RUN_DIR/output/"
 cp rsl.out.0000 rsl.error.0000 namelist.input "$RUN_DIR/output/"
 if [ "$CLEANUP" = 1 ]; then
     # real.exe can regenerate these from met_em; the tables live in the cache (or are rebuilt).
-    rm -f wrfinput_d01 wrfbdy_d01
+    rm -f wrfinput_d0* wrfbdy_d01
     for t in $THOMPSON_TABLES; do [ -L "$t" ] || rm -f "$t"; done
 fi
 {
     echo "wall_seconds=$(( $(date +%s) - T0 ))"
     echo "nprocs=$NPROCS"
     echo "wrfout_files=$(ls "$RUN_DIR"/output/wrfout_d01_* | wc -l)"
+    echo "wrfout_files_d02=$(ls "$RUN_DIR"/output/wrfout_d02_* 2>/dev/null | wc -l)"
     echo "run_dir_bytes=$(du -sb "$RUN_DIR" | cut -f1)"
 } > "$RUN_DIR/output/summary.txt"
 cat "$RUN_DIR/output/summary.txt"

@@ -1,7 +1,10 @@
 # WRF runs
 
-A single-domain WPS + WRF run in the `ncar/iwrf:20241203` image, seeded from GFS 0.25°.
-The default domain is 100 × 100 points at 9 km, centred on New Delhi (28.61° N, 77.21° E).
+A WPS + WRF run in the `ncar/iwrf:20241203` image, seeded from GFS 0.25°. Every run has two
+domains: the parent (default 100 × 100 at 6 km, 600 km across, centred on New Delhi, 28.61° N
+77.21° E) and an always-on nest of about 2 km over its centre (61 × 61 at 2 km, 120 km across;
+owner's request, 2026-11-15). The nest ratio is 3 for a 6 km parent, 5 for 9 or 12 km
+(`nest_layout` in `namelist_generator.py`); `--no-nest` gives a single domain.
 
 | File | What it does |
 | :--- | :--- |
@@ -19,8 +22,18 @@ mkdir -p data/geog data/wrf_cache
 curl -L https://www2.mmm.ucar.edu/wrf/src/wps_files/geog_low_res_mandatory.tar.gz | tar -xz -C data/geog
 ```
 
-The low-res geog unpacks to `data/geog/WPS_GEOG_LOW_RES` (1.5 GB) and is used with
-`geog_data_res = 'lowres'`.
+The low-res geog unpacks to `data/geog/WPS_GEOG_LOW_RES` (1.5 GB). For the 2 km nest add the
+30-arc-second terrain and MODIS land use into the same folder (about 2 GB more):
+
+```bash
+cd data/geog
+curl -L -C - -o topo.tar.bz2 https://www2.mmm.ucar.edu/wrf/src/wps_files/topo_gmted2010_30s.tar.bz2
+curl -L -C - -o lu.tar.bz2 https://www2.mmm.ucar.edu/wrf/src/wps_files/modis_landuse_20class_30s_with_lakes.tar.bz2
+tar -xjf topo.tar.bz2 -C WPS_GEOG_LOW_RES && tar -xjf lu.tar.bz2 -C WPS_GEOG_LOW_RES && rm topo.tar.bz2 lu.tar.bz2
+```
+
+When both folders are present, runs use `geog_data_res = 'gmted2010_30s+modis_30s_lake+lowres'`
+(high-res terrain and land use, low-res for the rest); otherwise `'lowres'`.
 
 ## A run, by hand (from `backend/`)
 
@@ -36,7 +49,7 @@ docker run --rm --user "$(id -u):$(id -g)" --shm-size 4G \
 env/bin/python -m wrf.check_wrfout data/wrf_runs/test/output
 ```
 
-Output lands in `<run>/output/`: one `wrfout_d01_*` per hour, `rsl.out.0000`, the final
+Output lands in `<run>/output/`: one `wrfout_d01_*` (parent) and one `wrfout_d02_*` (nest) per hour, `rsl.out.0000`, the final
 `namelist.input`, and `summary.txt` (wall time, file count, disk use). The script prints
 `STAGE <name> start|done <seconds>` lines that the orchestrator can parse for progress.
 
@@ -77,8 +90,11 @@ Fixtures for post-processing tests are kept outside git (they are 88 MB) in
 3. start a sibling `ncar/iwrf` container with `data/` mounted at `/data` (`HOST_DATA_DIR` says where
    `data/` is on the Docker host), the geog data at `/data/geog/WPS_GEOG_LOW_RES/`;
 4. follow `run.log` and `rsl.out.0000` for progress (`GET /wrf/jobs/<id>`, `/wrf/jobs/<id>/logs`);
-5. turn the `wrfout_d01_*` files into volumes in `data/wrf_volumes/<id>/`, served by
-   `GET /volume/wrf?run_id=<id>&time=<ISO>` and listed by `GET /wrf/runs`.
+5. turn the `wrfout_d01_*` files into volumes in `data/wrf_volumes/<id>/` and the nest's
+   `wrfout_d02_*` into `data/wrf_volumes/<id>/d02/`, served by
+   `GET /volume/wrf?run_id=<id>&time=<ISO>&domain=d01|d02` and listed by `GET /wrf/runs` (a run
+   with a nest has a `nest` entry with its bbox). The 3D view draws the nest inside the parent:
+   2 km detail in the local sky, the parent out to the horizon.
 
 Restarting the backend is safe: `recover_jobs()` re-attaches to a container that is still running,
 fails a run whose container is gone, and re-queues jobs that had not started. The newest
