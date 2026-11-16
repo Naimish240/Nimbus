@@ -240,6 +240,13 @@ def _run_job_locked(job_id: str) -> None:
     run_dir = cfg.run_dir(job_id)
     container = None
     try:
+        # Terrain data: fetched on first use on a fresh server (see wrf/geog.py).
+        from wrf import geog
+
+        if not geog.ensure():
+            _update(job_id, only_if=("RUNNING",), status="FAILED", finished_at=get_utc_now(),
+                    error_msg="WRF terrain data (geog) is missing and could not be downloaded; see the log")
+            return
         prepare_run_dir(run_dir, {**config, "interval_h": 3,
                                   "wps_geog_path": f"{cfg.CONTAINER_DATA}/{cfg.GEOG_SUBDIR}/"})
         try:

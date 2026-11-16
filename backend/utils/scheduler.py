@@ -127,6 +127,13 @@ def start_scheduler():
 
     # Kick off an immediate download if data dirs are empty (e.g. fresh container)
     _bootstrap_downloads()
+    # WRF terrain data on a fresh server (about 365 MB download, 4 GB unpacked).
+    try:
+        from wrf import geog
+
+        geog.ensure_in_background()
+    except Exception:  # noqa: BLE001
+        logger.exception("Geog setup failed to start")
     # Point cubes for GFS hours downloaded before cubes existed (forecast screen).
     try:
         from utils import forecast_files as ff, point_cube

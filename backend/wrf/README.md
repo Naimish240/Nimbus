@@ -16,6 +16,10 @@ owner's request, 2026-11-15). The nest ratio is 3 for a 6 km parent, 5 for 9 or 
 
 ## One-time setup
 
+On a server nothing needs doing by hand: on first start the backend downloads the terrain data
+below in the background (`wrf/geog.py`, about 365 MB, 4 GB unpacked), and a WRF run waits for it
+if it is still missing. `WRF_GEOG_AUTO=0` turns that off. By hand, on a laptop:
+
 ```bash
 docker pull ncar/iwrf:20241203
 mkdir -p data/geog data/wrf_cache
