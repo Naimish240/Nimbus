@@ -19,6 +19,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from utils.http_download import download  # noqa: E402
+
 # Default domain centre: New Delhi.
 DEFAULT_LAT, DEFAULT_LON = 28.61, 77.21
 
@@ -72,7 +75,9 @@ def fetch(date_str: str, cycle_hh: str, fhour: int, bbox: dict, out_dir: str) ->
     for attempt in range(3):
         try:
             print(f"  get  {name}")
-            urllib.request.urlretrieve(url, tmp)
+            # Never urlretrieve: it has no timeout, and one stalled NOMADS connection left a run
+            # "RUNNING" at 0 % for 12 hours (2026-11-16). This gives up on a 2-minute stall.
+            download(url, tmp, timeout=120, attempts=2, backoff_s=10)
             with open(tmp, 'rb') as f:
                 if f.read(4) != b'GRIB':
                     raise RuntimeError(f"{name}: response is not GRIB")

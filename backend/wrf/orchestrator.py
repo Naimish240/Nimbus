@@ -76,7 +76,7 @@ def _launch(client, job_id: str, s: cfg.WrfSettings):
         "VTABLE": "Vtable.GFS",
     }
     # tee keeps a log on the shared volume that the API can read while the job runs.
-    command = ["/bin/bash", "-c", f"set -o pipefail; /bin/bash {run}/run_wrf.sh 2>&1 | tee {run}/run.log"]
+    command = ["/bin/bash", "-c", f"set -o pipefail; /bin/bash {run}/run_wrf.sh 2>&1 | tee -a {run}/run.log"]
     _ensure_image(client, s.image)
     return client.containers.run(
         image=s.image,
@@ -224,6 +224,17 @@ def _process(job_id: str) -> None:
         _update(job_id, only_if=ACTIVE, status="FAILED", error_msg=str(e), finished_at=get_utc_now())
 
 
+def _log(run_dir: str, msg: str) -> None:
+    """A line in the run's log (shown in the WRF panel) for the steps before the container starts;
+    the container's own output is appended after these."""
+    try:
+        os.makedirs(run_dir, exist_ok=True)
+        with open(os.path.join(run_dir, "run.log"), "a") as f:
+            f.write(f"[{get_utc_now():%H:%M:%S}Z] {msg}\n")
+    except OSError:
+        logger.warning("Could not write to the log of %s", run_dir)
+
+
 def _run_job(job_id: str) -> None:
     with _exec_lock:
         _run_job_locked(job_id)
@@ -243,6 +254,8 @@ def _run_job_locked(job_id: str) -> None:
         # Terrain data: fetched on first use on a fresh server (see wrf/geog.py).
         from wrf import geog
 
+        if geog.missing():
+            _log(run_dir, "Waiting for the WRF terrain data (geog) to finish downloading...")
         if not geog.ensure():
             _update(job_id, only_if=("RUNNING",), status="FAILED", finished_at=get_utc_now(),
                     error_msg="WRF terrain data (geog) is missing and could not be downloaded; see the log")
@@ -250,8 +263,11 @@ def _run_job_locked(job_id: str) -> None:
         prepare_run_dir(run_dir, {**config, "interval_h": 3,
                                   "wps_geog_path": f"{cfg.CONTAINER_DATA}/{cfg.GEOG_SUBDIR}/"})
         try:
-            stage_inputs(run_dir, config, s, cancelled=lambda: _status(job_id) != "RUNNING")
+            stage_inputs(run_dir, config, s, cancelled=lambda: _status(job_id) != "RUNNING",
+                         log=lambda msg: _log(run_dir, msg))
+            _log(run_dir, "GFS input ready; starting the WRF container")
         except StagingError as e:
+            _log(run_dir, f"FAILED: {e}")
             _update(job_id, only_if=("RUNNING",), status="FAILED", error_msg=str(e), finished_at=get_utc_now())
             return
         if _status(job_id) != "RUNNING":

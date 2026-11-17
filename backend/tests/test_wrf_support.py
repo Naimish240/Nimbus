@@ -243,3 +243,22 @@ def test_completed_runs_and_their_volumes_are_served(client):
     assert client.get("/volume/wrf", params={"run_id": job_id, "time": "2026-11-16T04:00:00Z"}).status_code == 404
     assert client.get("/volume/wrf").status_code == 400
     assert client.get("/volume/wrf", params={"run_id": "../etc"}).status_code == 400
+
+
+def test_wrf_input_download_gives_up_on_a_stall(tmp_path, monkeypatch):
+    """A stalled NOMADS connection must fail the run, not leave it RUNNING forever."""
+    from scripts import download_gfs_wrf as dgw
+
+    calls = []
+
+    def stalled(url, dest, **kw):
+        calls.append(kw.get("timeout"))
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(dgw, "download", stalled)
+    monkeypatch.setattr(dgw.time, "sleep", lambda s: None)
+    bbox = {"left": 70, "right": 80, "top": 30, "bottom": 20}
+    with pytest.raises(RuntimeError):
+        dgw.fetch("20261117", "00", 3, bbox, str(tmp_path))
+    assert calls and all(t is not None and t <= 300 for t in calls)
+    assert not list(tmp_path.iterdir())  # no partial file left

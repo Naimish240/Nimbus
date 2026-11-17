@@ -100,7 +100,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("HOST_DATA_DIR", raising=False)
     while not orch._queue.empty():
         orch._queue.get_nowait()
-    monkeypatch.setattr(orch, "stage_inputs", lambda run_dir, config, s, cancelled=None: os.path.join(run_dir, "input"))
+    monkeypatch.setattr(orch, "stage_inputs", lambda run_dir, config, s, cancelled=None, log=None: os.path.join(run_dir, "input"))
 
     class E:
         pass

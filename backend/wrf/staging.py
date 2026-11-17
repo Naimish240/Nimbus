@@ -45,6 +45,7 @@ def stage_inputs(
     settings: WrfSettings,
     fetch: Optional[Callable[..., str]] = None,
     cancelled: Callable[[], bool] = lambda: False,
+    log: Callable[[str], None] = lambda msg: None,
 ) -> str:
     """Make sure `<run_dir>/input` holds every needed GRIB file; returns that directory.
 
@@ -64,10 +65,12 @@ def stage_inputs(
             fetch = download_gfs_wrf.fetch
         start: dt.datetime = config["start_time"]
         bbox = download_bbox(config)
-        for name in missing:
+        log(f"Downloading GFS {start:%Y-%m-%d %H}z input: {len(missing)} of {len(names)} files missing")
+        for i, name in enumerate(missing, 1):
             if cancelled():
                 return in_dir
             hour = int(name[-3:])
+            log(f"  GFS f{hour:03d} ({i}/{len(missing)})")
             try:
                 fetch(f"{start:%Y%m%d}", f"{start:%H}", hour, bbox, in_dir)
             except Exception as e:  # noqa: BLE001 - report any download failure as a staging failure
