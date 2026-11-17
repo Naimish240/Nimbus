@@ -26,6 +26,7 @@ import {
   wrfSource,
   type Source,
 } from "@/lib/sources";
+import { assignRunColors } from "@/lib/run-colors";
 import { fmtDx, fmtSize, framingRange, runName, type WrfDraft } from "@/lib/wrf";
 import { useWrfPlan } from "@/hooks/use-wrf-plan";
 import { WrfPanel, type WrfTab } from "@/components/home/WrfPanel";
@@ -148,11 +149,14 @@ function AtmosphericFinder() {
     return () => clearInterval(id);
   }, []);
   const runs = useMemo(() => validRuns(runsQ.data ?? [], nowMs), [runsQ.data, nowMs]);
+  // Colours from the whole list (as the Runs tab does), so a run has the same colour everywhere.
+  const runColors = useMemo(() => assignRunColors(runsQ.data ?? []), [runsQ.data]);
   const runOutlines = useMemo(
     () =>
       runs.map((r) => ({
         id: r.id,
         name: runName(r),
+        color: runColors.get(r.id),
         bbox: r.bbox,
         // Every inner level (older servers only report the first one, as `nest`).
         inner: r.levels?.length
@@ -161,7 +165,7 @@ function AtmosphericFinder() {
             ? [r.nest.bbox]
             : [],
       })),
-    [runs],
+    [runs, runColors],
   );
   const onWrf = isWrf(forecastModel);
   const wrfId = onWrf ? wrfRunId(forecastModel) : null;

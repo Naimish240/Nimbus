@@ -19,27 +19,34 @@ export type RunOutline = {
   name: string;
   /** [west, south, east, north] */
   bbox: [number, number, number, number];
+  /** The run's colour (lib/run-colors.ts); every run on the map has its own. */
+  color?: string | undefined;
   /** Inner levels' areas, outermost first (e.g. the 6 km and 2 km domains of an 18/6/2 km run). */
   inner?: [number, number, number, number][] | undefined;
 };
 
-const RUN_LINE = "#0ea5e9"; // sky-500
+const RUN_LINE = "#0ea5e9"; // sky-500, for a run without its own colour
 const RUN_CASING = "#0f172a"; // slate-900
-const RUN_LABEL_STYLE = [
-  "display:inline-block",
-  "white-space:nowrap",
-  "max-width:60vw",
-  "overflow:hidden",
-  "text-overflow:ellipsis",
-  "padding:2px 7px",
-  "border-radius:6px",
-  "border:1.5px solid #38bdf8",
-  "background:rgba(15,23,42,0.88)",
-  "color:#f8fafc",
-  "font:600 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace",
-  "box-shadow:0 1px 4px rgba(0,0,0,0.45)",
-  "pointer-events:none",
-].join(";");
+const runLabelStyle = (color: string) =>
+  [
+    "display:inline-flex",
+    "align-items:center",
+    "gap:5px",
+    "white-space:nowrap",
+    "max-width:60vw",
+    "overflow:hidden",
+    "text-overflow:ellipsis",
+    "padding:2px 7px",
+    "border-radius:6px",
+    `border:2px solid ${color}`,
+    "background:rgba(15,23,42,0.88)",
+    "color:#f8fafc",
+    "font:600 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace",
+    "box-shadow:0 1px 4px rgba(0,0,0,0.45)",
+    "pointer-events:none",
+  ].join(";");
+const swatch = (color: string) =>
+  `<span style="flex:none;width:9px;height:9px;border-radius:2px;background:${color}"></span>`;
 
 const escapeHtml = (t: string) =>
   t.replace(
@@ -248,6 +255,7 @@ export default function WeatherMap2D({
           [b[3], b[2]],
         ];
         // A dark casing under a bright line: visible on light land, dark sea and in both themes.
+        const line = r.color ?? RUN_LINE;
         const outline = (b: [number, number, number, number], dashed: boolean, w: number) => {
           L.rectangle(box(b), {
             color: RUN_CASING,
@@ -257,12 +265,12 @@ export default function WeatherMap2D({
             interactive: false,
           }).addTo(layer!);
           L.rectangle(box(b), {
-            color: RUN_LINE,
+            color: line,
             weight: w,
             opacity: 1,
             dashArray: dashed ? "6 5" : undefined,
             fill: !dashed,
-            fillColor: RUN_LINE,
+            fillColor: line,
             fillOpacity: 0.07,
             interactive: false,
           }).addTo(layer!);
@@ -277,7 +285,7 @@ export default function WeatherMap2D({
             className: "",
             iconSize: undefined,
             iconAnchor: [-4, -4],
-            html: `<div style="${RUN_LABEL_STYLE}">${escapeHtml(r.name)}</div>`,
+            html: `<div style="${runLabelStyle(line)}">${swatch(line)}<span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(r.name)}</span></div>`,
           }),
         }).addTo(layer);
       }

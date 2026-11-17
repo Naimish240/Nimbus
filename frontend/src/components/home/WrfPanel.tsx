@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
@@ -57,6 +57,7 @@ import {
   type WrfDraft,
 } from "@/lib/wrf";
 import { StatusView } from "@/components/home/StatusView";
+import { assignRunColors } from "@/lib/run-colors";
 
 const PW_KEY = "nimbus_wrf_password";
 
@@ -157,6 +158,7 @@ function JobLogs({ job }: { job: WrfJob }) {
 function JobRow({
   job,
   run,
+  color,
   password,
   highlight,
   onOpen,
@@ -166,6 +168,8 @@ function JobRow({
   job: WrfJob;
   /** The completed-run record (has the levels), when the job is completed. */
   run?: WrfRun | undefined;
+  /** The run's colour on the map (lib/run-colors.ts), for runs that are on it. */
+  color?: string | undefined;
   password: string;
   highlight: boolean;
   onOpen: (runId: string) => void;
@@ -216,7 +220,16 @@ function JobRow({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate font-mono text-xs font-bold text-foreground">{runName(job)}</p>
+          <p className="flex min-w-0 items-center gap-1.5 font-mono text-xs font-bold text-foreground">
+            {color && (
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                style={{ background: color }}
+                title="This run's colour on the map"
+              />
+            )}
+            <span className="truncate">{runName(job)}</span>
+          </p>
           {job.label === "daily" && (
             <span className="font-mono text-[10px] text-muted-foreground">daily · </span>
           )}
@@ -860,6 +873,8 @@ export function WrfPanel({
   const limitsQ = useQuery(wrfLimitsQuery());
   const jobsQ = useQuery(wrfJobsQuery());
   const runsQ = useQuery(wrfRunsQuery());
+  // Same colours as the map (both use the whole /wrf/runs list).
+  const runColors = useMemo(() => assignRunColors(runsQ.data ?? []), [runsQ.data]);
   const limits = limitsQ.data;
 
   // Create the draft once the limits are known.
@@ -1036,6 +1051,7 @@ export function WrfPanel({
                 key={j.id}
                 job={j}
                 run={runById.get(j.id)}
+                color={runById.has(j.id) ? runColors.get(j.id) : undefined}
                 password={password}
                 highlight={j.id === highlight}
                 onOpen={onOpenRun}
