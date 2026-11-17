@@ -352,3 +352,57 @@ def test_read_log_returns_the_tail(env):
     open(os.path.join(run_dir, "run.log"), "w").write("\n".join(f"line {i}" for i in range(500)))
     assert orch.read_log(job["id"], 3) == "line 497\nline 498\nline 499"
     assert orch.read_log("missing") is None
+
+
+CGROUP_ERR = ('400 Client Error: Bad Request ("failed to create task for container: ... error setting cgroup '
+              'config for procHooks process: openat2 /sys/fs/cgroup/docker/abc/memory.max: no such file or directory")')
+
+
+def test_host_without_cgroup_limits_retries_once_without_them(env):
+    """Docker inside LXC (seen on the server, 2026-11-17): the memory limit cannot be applied, so
+    the run starts again without CPU/memory limits instead of failing."""
+    job = make_config()
+    docker = env.use(lambda kw: FakeContainer(job["id"], None, script=lambda: write_outputs(env, job["id"])))
+    calls = []
+    real_run = docker.containers.run
+
+    def run(**kw):
+        calls.append(kw)
+        if "mem_limit" in kw or "nano_cpus" in kw:
+            raise RuntimeError(CGROUP_ERR)
+        return real_run(**kw)
+
+    docker.containers.run = run
+    orch.submit_job(job)
+    orch._queue.get_nowait()
+    orch._run_job(job["id"])
+    assert run_of(env, job["id"]).status == "COMPLETED"
+    assert len(calls) == 2 and "mem_limit" in calls[0] and "mem_limit" not in calls[1]
+    log = open(os.path.join(env.data, "wrf_runs", job["id"], "run.log")).read()
+    assert "cannot apply CPU/memory limits" in log
+
+
+def test_other_start_errors_are_not_retried(env):
+    job = make_config()
+    docker = env.use(lambda kw: FakeContainer(job["id"], None))
+    docker.fail_run = RuntimeError("no space left on device")
+    orch.submit_job(job)
+    orch._queue.get_nowait()
+    orch._process(job["id"])  # the worker's entry point: a crash becomes a FAILED row
+    r = run_of(env, job["id"])
+    assert r.status == "FAILED" and "no space left" in (r.error_msg or "")
+
+
+def test_limits_can_be_switched_off(monkeypatch):
+    monkeypatch.setenv("WRF_MEM_LIMIT", "0")
+    monkeypatch.setenv("WRF_CPUS", "0")
+    s = cfg.load()
+    assert s.mem_limit is None and s.cpus is None
+    monkeypatch.delenv("WRF_MEM_LIMIT")
+    monkeypatch.delenv("WRF_CPUS")
+    s = cfg.load()
+    assert s.mem_limit == "8g" and s.cpus == float(s.nprocs)
+    monkeypatch.setenv("WRF_CPUS", "")      # what docker compose passes when it is unset
+    monkeypatch.setenv("WRF_MEM_LIMIT", "")
+    s = cfg.load()
+    assert s.mem_limit == "8g" and s.cpus == float(s.nprocs)

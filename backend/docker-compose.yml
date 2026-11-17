@@ -22,7 +22,10 @@ services:
       - HOST_DATA_DIR=${HOST_DATA_DIR:?set HOST_DATA_DIR to the absolute host path of ./data}
       - WRF_IMAGE=${WRF_IMAGE:-ncar/iwrf:20241203}
       - WRF_NPROCS=${WRF_NPROCS:-4}
+      # 0 = no limit (needed where Docker cannot apply cgroup limits, e.g. Docker inside LXC;
+      # the backend also retries without them automatically)
       - WRF_MEM_LIMIT=${WRF_MEM_LIMIT:-8g}
+      - WRF_CPUS=${WRF_CPUS:-}
       - WRF_SHM_SIZE=${WRF_SHM_SIZE:-4G}
       # The daily run: 24 h from the 00Z GFS cycle over the location set with the WRF password.
       - WRF_MAX_HOURS=${WRF_MAX_HOURS:-24}

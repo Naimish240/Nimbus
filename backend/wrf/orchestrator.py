@@ -85,20 +85,50 @@ def _launch(client, job_id: str, s: cfg.WrfSettings, seed: str = "gfs"):
     # tee keeps a log on the shared volume that the API can read while the job runs.
     command = ["/bin/bash", "-c", f"set -o pipefail; /bin/bash {run}/run_wrf.sh 2>&1 | tee -a {run}/run.log"]
     _ensure_image(client, s.image)
-    return client.containers.run(
-        image=s.image,
-        command=command,
-        name=_container_name(job_id),
-        environment=env,
-        volumes={s.host_data: {"bind": cfg.CONTAINER_DATA, "mode": "rw"}},
-        user=f"{os.getuid()}:{os.getgid()}",
-        shm_size=s.shm_size,
-        nano_cpus=int(s.cpus * 1e9),
-        mem_limit=s.mem_limit,
-        labels={"nimbus.wrf.job": job_id},
-        detach=True,
-        remove=False,
-    )
+    run_kwargs: Dict[str, Any] = {
+        "image": s.image,
+        "command": command,
+        "name": _container_name(job_id),
+        "environment": env,
+        "volumes": {s.host_data: {"bind": cfg.CONTAINER_DATA, "mode": "rw"}},
+        "user": f"{os.getuid()}:{os.getgid()}",
+        "shm_size": s.shm_size,
+        "labels": {"nimbus.wrf.job": job_id},
+        "detach": True,
+        "remove": False,
+    }
+    limits: Dict[str, Any] = {}
+    if s.cpus:
+        limits["nano_cpus"] = int(s.cpus * 1e9)
+    if s.mem_limit:
+        limits["mem_limit"] = s.mem_limit
+    try:
+        return client.containers.run(**run_kwargs, **limits)
+    except Exception as e:  # noqa: BLE001 - only cgroup-limit failures are retried
+        if not limits or not _is_cgroup_limit_error(e):
+            raise
+        # Docker created the container but the host cannot apply the limits: Docker's cgroup has
+        # no memory/cpu controller (seen with Docker inside an LXC container). Run without them.
+        _log(cfg.run_dir(job_id), "This server cannot apply CPU/memory limits to containers (its cgroups "
+             "lack the controller); running WRF without them. Set WRF_MEM_LIMIT=0 and WRF_CPUS=0 to skip "
+             "this retry, or enable the memory controller on the host.")
+        logger.warning("Job %s: the host cannot apply container limits (%s); retrying without", job_id, e)
+        _remove_by_name(client, _container_name(job_id))
+        return client.containers.run(**run_kwargs)
+
+
+def _is_cgroup_limit_error(e: Exception) -> bool:
+    """Docker's start failed because a cgroup limit file is missing, e.g.
+    'openat2 /sys/fs/cgroup/docker/<id>/memory.max: no such file or directory'."""
+    msg = str(e)
+    return "cgroup" in msg and any(k in msg for k in ("memory.", "cpu.", "cpuset.", "pids."))
+
+
+def _remove_by_name(client, name: str) -> None:
+    try:
+        client.containers.get(name).remove(force=True)
+    except Exception:  # noqa: BLE001 - already gone
+        pass
 
 
 # ── Database helpers ───────────────────────────────────────────────────────
