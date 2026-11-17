@@ -5,7 +5,13 @@ WORKDIR /app
 # The postinstall step copies Cesium's runtime files, so its script must be in place first.
 COPY package*.json ./
 COPY scripts ./scripts
-RUN npm ci
+# Slow or flaky networks: retry each package for longer (npm's defaults give up after ~1 min of
+# silence), and keep downloaded packages in a BuildKit cache so a retried build only fetches what
+# is missing. Needs BuildKit (the default in Docker Compose v2).
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund \
+      --fetch-retries=6 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=180000 \
+      --fetch-timeout=600000
 
 COPY . .
 # Vite bakes these into the bundle at build time (.env is not copied into the image).
