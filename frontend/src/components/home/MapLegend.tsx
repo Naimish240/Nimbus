@@ -100,31 +100,53 @@ export function MapLegend({
 }) {
   const icon = "h-3.5 w-3.5";
   const isMobile = useIsMobile();
-  // On phones the legend folds to one line until tapped, to leave the scene room.
-  const [open, setOpen] = useState<boolean | null>(null);
-  const expanded = open ?? !isMobile;
+  // Allow toggling/minimizing on all screen sizes (mobile, tablet, desktop)
+  const [open, setOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("nimbus:legend-open");
+      if (saved !== null) return saved === "true";
+    } catch {}
+    return !isMobile;
+  });
+
+  const toggleOpen = (val: boolean) => {
+    setOpen(val);
+    try {
+      localStorage.setItem("nimbus:legend-open", String(val));
+    } catch {}
+  };
+
+  const expanded = open;
   if (!expanded) {
     return (
       <button
         type="button"
-        onClick={() => setOpen(true)}
-        className="pointer-events-auto flex items-center gap-1.5 self-center rounded-full border border-white/25 bg-slate-900/45 px-3 py-1.5 font-mono text-[10px] font-bold text-foreground shadow-xl backdrop-blur-3xl"
+        onClick={() => toggleOpen(true)}
+        className="pointer-events-auto flex items-center gap-1.5 self-center rounded-full border border-white/25 bg-slate-900/45 hover:bg-slate-900/70 px-3.5 py-1.5 font-mono text-[10px] font-bold text-foreground shadow-xl backdrop-blur-3xl transition-all cursor-pointer hover:border-white/40 active:scale-95"
+        title="Show precipitation, wind speed & layer scale"
       >
-        Legend <ChevronDown className="h-3 w-3 rotate-180" />
+        <span>Scale & Legend</span>
+        <ChevronDown className="h-3 w-3 rotate-180" />
       </button>
     );
   }
   return (
     <div className="pointer-events-auto rounded-2xl border border-white/25 bg-slate-900/45 backdrop-blur-3xl px-4 py-2.5 text-foreground shadow-2xl max-w-full overflow-x-auto no-scrollbar shadow-[inset_0_1px_0_0_rgba(255,255,255,0.25)] flex flex-col gap-2 w-full sm:w-auto sm:min-w-[420px]">
-      {isMobile && (
+      <div className="flex items-center justify-between font-mono text-[10px] font-bold text-muted-foreground border-b border-white/10 pb-1 mb-0.5">
+        <span className="uppercase tracking-widest text-[9px] text-muted-foreground/80">
+          Scale & Legend
+        </span>
         <button
           type="button"
-          onClick={() => setOpen(false)}
-          className="flex items-center justify-between font-mono text-[10px] font-bold text-muted-foreground"
+          onClick={() => toggleOpen(false)}
+          className="flex items-center gap-1 text-[9px] uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors cursor-pointer px-1.5 py-0.5 rounded-md hover:bg-white/10"
+          title="Minimize scale"
+          aria-label="Minimize scale"
         >
-          Legend <ChevronDown className="h-3 w-3" />
+          <span>Minimize</span>
+          <ChevronDown className="h-3 w-3" />
         </button>
-      )}
+      </div>
       {layerToggles.temp && <Entry icon={<Thermometer className={icon} />} map={TEMPERATURE} />}
       {layerToggles.rain && (
         <Entry icon={<CloudRain className={icon} />} map={PRECIPITATION} note="surface" />

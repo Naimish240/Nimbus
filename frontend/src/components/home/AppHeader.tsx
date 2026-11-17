@@ -22,9 +22,7 @@ export function AppHeader({
 }) {
   return (
     <header
-      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3 sm:gap-4 sm:p-6"
-      // Phones with a notch: keep clear of the status bar.
-      style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3 sm:gap-4 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-[max(1.5rem,env(safe-area-inset-top))]"
     >
       <div
         id="tour-brand-header"
