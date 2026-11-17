@@ -80,3 +80,5 @@ frontend/public/cesium/
 
 # Built Android packages
 *.apk
+
+.tools
