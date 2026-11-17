@@ -10,7 +10,7 @@ const serverHost = (process.env["VITE_API_URL"] ?? "https://nimbus-server.wayhik
   .replace(/[:/].*$/, "");
 
 const config: CapacitorConfig = {
-  appId: "com.nimbus.app",
+  appId: "com.naimish.nimbus.app",
   appName: "nimbus",
   webDir: "dist",
   server: release

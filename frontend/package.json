@@ -11,6 +11,9 @@
     "lint": "eslint .",
     "test": "vitest run",
     "format": "prettier --write .",
+    "cap:sync": "cap sync",
+    "cap:open:ios": "cap open ios",
+    "cap:build:ios": "npm run build && cap sync ios",
     "cesium:copy": "node scripts/copy-cesium.mjs",
     "predev": "npm run cesium:copy",
     "prebuild": "npm run cesium:copy",
@@ -25,6 +28,7 @@
   "dependencies": {
     "@capacitor/android": "^8.5.2",
     "@capacitor/core": "^8.5.2",
+    "@capacitor/ios": "^8.6.2",
     "@hookform/resolvers": "^5.2.2",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",
