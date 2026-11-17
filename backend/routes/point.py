@@ -1,8 +1,9 @@
 """GET /forecasts/point: the hourly forecast at one place, for the app's forecast screen.
 
 Every hour comes from the best model that covers the place at that time:
-  1. a completed WRF run's nest (d02), when the place is inside it (finer grid, then newest run);
-  2. a run's parent grid (d01), by the same order;
+  1. a completed WRF run's finest level (d03, then d02) that contains the place (finer grid, then
+     newest run);
+  2. a run's outermost grid (d01), by the same order;
   3. GFS 0.25 deg, interpolated bilinearly from the four surrounding grid points (anywhere).
 WRF has no visibility or CAPE; those come from GFS at the same hour.
 """
@@ -24,7 +25,7 @@ from utils import point_cube
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/forecasts", tags=["forecasts"])
 
-SOURCE_LABEL = {"d02": "WRF 2 km", "d01": "WRF 6 km", "gfs": "GFS 0.25°", "ifs": "IFS 0.25°"}
+SOURCE_LABEL = {"d03": "WRF 2 km", "d02": "WRF 6 km", "d01": "WRF 18 km", "gfs": "GFS 0.25°", "ifs": "IFS 0.25°"}
 _SURFACE = ("t2", "rh2", "u10", "v10", "precip_rate", "cloud_cover")
 
 # Surface fields of WRF volumes, keyed by (path, mtime): a volume is decoded once.
@@ -115,7 +116,7 @@ def _runs_covering(lat: float, lon: float, run_id: Optional[str] = None) -> List
     now = dt.datetime.now(dt.timezone.utc)
     for run_id, init, name in runs:
         domains = {}
-        for dom in ("d02", "d01"):
+        for dom in ("d03", "d02", "d01"):
             files = volume_files(run_id, dom)
             if not files:
                 continue
@@ -130,9 +131,13 @@ def _runs_covering(lat: float, lon: float, run_id: Optional[str] = None) -> List
     return out
 
 
+_DOMAIN_ORDER = {"d03": 0, "d02": 1, "d01": 2}
+
+
 def _rank(dom: str, dx_m: float, init: str) -> tuple:
-    """Sort key, best first: the nest over the parent, then the finer grid, then the newest init."""
-    return (0 if dom == "d02" else 1, round(dx_m / 100.0), -_init_key(init))
+    """Sort key, best first: the innermost level (d03 > d02 > d01), then the finer grid, then the
+    newest init."""
+    return (_DOMAIN_ORDER.get(dom, 9), round(dx_m / 100.0), -_init_key(init))
 
 
 def _init_key(init) -> float:

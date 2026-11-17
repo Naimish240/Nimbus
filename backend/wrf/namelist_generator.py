@@ -1,5 +1,13 @@
-"""Generate namelist.wps and namelist.input for a WRF run: one domain, or a parent with one
-centred nest (``config['nest']``, see ``nest_layout``).
+"""Generate namelist.wps and namelist.input for a WRF run of 1-3 nested domains.
+
+Two ways to describe the domains (``domains_for``):
+
+- **Target spacing** (``config['target_dx_m']``, new runs): the owner picks the grid they want
+  (TARGET_DX_CHOICES_M) and its area; ``domain_chain`` adds coarser domains, each 3x coarser and
+  3x wider, until the outermost is >= 9 km, so every step from GFS/IFS (~25 km) down is <= 3x.
+  Every level has the same number of points; each child is centred, with margins as wide as itself.
+- **Legacy** (runs made before 2026-11-17): a parent (``grid_dx_m``, ``e_we``, ``e_sn``) and, with
+  ``config['nest']``, one centred ~2 km nest (``nest_layout``).
 
 Values that depend on the staged input data are handled like this:
 
@@ -9,6 +17,7 @@ Values that depend on the staged input data are handled like this:
   file, because only metgrid knows them. A mismatch makes ``real.exe`` abort.
 """
 import datetime as dt
+import math
 from typing import Any, Dict
 
 # Default domain centre: New Delhi.
@@ -73,6 +82,74 @@ def _pair(a: Any, b: Any = None) -> str:
     return f"{a}" if b is None else f"{a}, {b}"
 
 
+def _per(values) -> str:
+    """Per-domain namelist values, outermost first."""
+    return ", ".join(str(v) for v in values)
+
+
+# ── Target-spacing domain chains (owner, 2026-11-17) ─────────────────────────────────────────
+# The finest grid the owner can ask for. 1 km was left out on purpose: the PBL is in the
+# turbulence "grey zone" there, and the 30" terrain/land-use data is ~1 km itself.
+TARGET_DX_CHOICES_M = [1500, 2000, 3000, 4000, 5000, 6000, 9000, 12000, 18000, 27000]
+CHAIN_RATIO = 3
+OUTER_MIN_DX_M = 9000      # outermost domain at least this coarse: GFS/IFS (~25 km) -> outer <= 3x
+MAX_DOMAINS = 3
+MIN_POINTS = 31            # per side; with a 3x chain each child then has >= 10 parent cells of margin
+
+
+def chain_dx(target_dx_m: int) -> list:
+    """Grid spacings, outermost first: target x3, x3 ... until >= OUTER_MIN_DX_M (max 3 levels)."""
+    dxs = [int(target_dx_m)]
+    while dxs[0] < OUTER_MIN_DX_M and len(dxs) < MAX_DOMAINS:
+        dxs.insert(0, dxs[0] * CHAIN_RATIO)
+    return dxs
+
+
+def chain_points(target_dx_m: int, size_km: float) -> int:
+    """Points per side for every level: the target area at the target spacing, rounded so that
+    (n - 1) is a multiple of the ratio (WRF's rule for a nest's size)."""
+    cells = max(MIN_POINTS - 1, round(size_km * 1000 / target_dx_m))
+    cells = int(math.ceil(cells / CHAIN_RATIO) * CHAIN_RATIO)
+    return cells + 1
+
+
+def domain_chain(target_dx_m: int, size_km: float) -> list:
+    """Domains outermost first: {dx, e_we, e_sn, parent_id, ratio, i_parent_start, j_parent_start,
+    size_km}. Each child spans the middle third of its parent."""
+    n = chain_points(target_dx_m, size_km)
+    third = (n - 1) // CHAIN_RATIO
+    out = []
+    for k, dx in enumerate(chain_dx(target_dx_m)):
+        out.append(dict(dx=dx, e_we=n, e_sn=n, parent_id=k, ratio=1 if k == 0 else CHAIN_RATIO,
+                        i_parent_start=1 if k == 0 else third + 1, j_parent_start=1 if k == 0 else third + 1,
+                        size_km=round((n - 1) * dx / 1000, 1)))
+    return out
+
+
+def chain_config(target_dx_m: int, size_km: float) -> Dict[str, Any]:
+    """Run-config fields for a target-spacing run. grid_dx_m/e_we/e_sn describe the OUTERMOST
+    domain, which is what the input area, validation and estimates are based on."""
+    doms = domain_chain(target_dx_m, size_km)
+    return dict(target_dx_m=int(target_dx_m), target_size_km=float(size_km),
+                grid_dx_m=doms[0]['dx'], e_we=doms[0]['e_we'], e_sn=doms[0]['e_sn'], nest=len(doms) > 1)
+
+
+def domains_for(config: Dict[str, Any]) -> list:
+    """The run's domains, outermost first (target-spacing or legacy description)."""
+    if config.get('target_dx_m'):
+        return domain_chain(int(config['target_dx_m']), float(config.get('target_size_km') or 120))
+    dx = int(config.get('grid_dx_m', 9000))
+    we, sn = int(config.get('e_we', 100)), int(config.get('e_sn', 100))
+    doms = [dict(dx=dx, e_we=we, e_sn=sn, parent_id=0, ratio=1, i_parent_start=1, j_parent_start=1,
+                 size_km=round((we - 1) * dx / 1000, 1))]
+    if config.get('nest'):
+        n = nest_layout(dx, we, sn)
+        doms.append(dict(dx=n['dx'], e_we=n['e_we'], e_sn=n['e_sn'], parent_id=1, ratio=n['ratio'],
+                         i_parent_start=n['i_parent_start'], j_parent_start=n['j_parent_start'],
+                         size_km=round((n['e_we'] - 1) * n['dx'] / 1000, 1)))
+    return doms
+
+
 PROJECTIONS = ("auto", "lambert", "mercator", "polar")
 
 
@@ -109,11 +186,9 @@ def _common(config: Dict[str, Any]) -> Dict[str, Any]:
     total_s = int((end - start).total_seconds())
     if total_s % (interval_h * 3600):
         raise ValueError('run length must be a whole number of input intervals')
-    dx = int(config.get('grid_dx_m', 9000))
-    e_we, e_sn = int(config.get('e_we', 100)), int(config.get('e_sn', 100))
-    nest = nest_layout(dx, e_we, e_sn) if config.get('nest') else None
-    return dict(start=start, end=end, interval_s=interval_h * 3600, total_s=total_s, dx=dx,
-                e_we=e_we, e_sn=e_sn, nest=nest,
+    doms = domains_for(config)
+    return dict(start=start, end=end, interval_s=interval_h * 3600, total_s=total_s, dx=doms[0]['dx'],
+                e_we=doms[0]['e_we'], e_sn=doms[0]['e_sn'], doms=doms,
                 lat=float(config.get('center_lat', DEFAULT_LAT)),
                 lon=float(config.get('center_lon', DEFAULT_LON)))
 
@@ -124,33 +199,23 @@ def generate_namelist_wps(config: Dict[str, Any]) -> str:
     geog_path = config.get('wps_geog_path', '/home/wrfuser/terrestrial_data/WPS_GEOG_LOW_RES/')
     geog_res = config.get('geog_data_res', 'lowres')
     fmt = '%Y-%m-%d_%H:%M:%S'
-    n = c['nest']
+    doms = c['doms']
+    nd = len(doms)
     start_s, end_s = c['start'].strftime(fmt), c['end'].strftime(fmt)
-    if n is None:
-        dates = f"""start_date = '{start_s}',
- end_date   = '{end_s}',"""
-        grid = f"""parent_id         = 1,
- parent_grid_ratio = 1,
- i_parent_start    = 1,
- j_parent_start    = 1,
- e_we              = {c['e_we']},
- e_sn              = {c['e_sn']},
- geog_data_res     = '{geog_res}',"""
-    else:
-        # The nest only needs the initial time; its boundaries come from the parent.
-        dates = f"""start_date = '{start_s}', '{start_s}',
- end_date   = '{end_s}', '{start_s}',"""
-        grid = f"""parent_id         = 1, 1,
- parent_grid_ratio = 1, {n['ratio']},
- i_parent_start    = 1, {n['i_parent_start']},
- j_parent_start    = 1, {n['j_parent_start']},
- e_we              = {c['e_we']}, {n['e_we']},
- e_sn              = {c['e_sn']}, {n['e_sn']},
- geog_data_res     = '{geog_res}', '{geog_res}',"""
+    # Nests only need the initial time; their boundaries come from their parent.
+    dates = f"""start_date = {_per([f"'{start_s}'"] * nd)},
+ end_date   = {_per([f"'{end_s}'"] + [f"'{start_s}'"] * (nd - 1))},"""
+    grid = f"""parent_id         = {_per([1] + [d['parent_id'] for d in doms[1:]])},
+ parent_grid_ratio = {_per([d['ratio'] for d in doms])},
+ i_parent_start    = {_per([d['i_parent_start'] for d in doms])},
+ j_parent_start    = {_per([d['j_parent_start'] for d in doms])},
+ e_we              = {_per([d['e_we'] for d in doms])},
+ e_sn              = {_per([d['e_sn'] for d in doms])},
+ geog_data_res     = {_per([f"'{geog_res}'"] * nd)},"""
 
     return f"""&share
  wrf_core = 'ARW',
- max_dom = {1 if n is None else 2},
+ max_dom = {nd},
  {dates}
  interval_seconds = {c['interval_s']},
  io_form_geogrid = 2,
@@ -193,13 +258,12 @@ def generate_namelist_input(config: Dict[str, Any]) -> str:
     if preset not in PHYSICS_PRESETS:
         raise ValueError(f"unknown physics_suite {preset!r}; choose from {sorted(PHYSICS_PRESETS)}")
     phys = dict(PHYSICS_PRESETS[preset])
-    if dx < CU_OFF_BELOW_DX_M:
-        phys['cu_physics'] = 0
-    n = c['nest']
-    two = n is not None
-    # Per-domain values: the nest repeats the parent's, except where noted.
-    rep = (lambda v: _pair(v, v)) if two else (lambda v: _pair(v))
-    cu = _pair(phys['cu_physics'], 0) if two else _pair(phys['cu_physics'])  # explicit convection at ~2 km
+    doms = c['doms']
+    nd = len(doms)
+    # Per-domain values: every domain repeats the outer one's, except where noted.
+    rep = lambda v: _per([v] * nd)  # noqa: E731
+    # Cumulus only where the grid is too coarse to resolve convection.
+    cu = _per([phys['cu_physics'] if d['dx'] >= CU_OFF_BELOW_DX_M else 0 for d in doms])
 
     run_h, run_rem = divmod(c['total_s'], 3600)
     run_m, run_s = divmod(run_rem, 60)
@@ -233,21 +297,21 @@ def generate_namelist_input(config: Dict[str, Any]) -> str:
  time_step                           = {time_step},
  time_step_fract_num                 = 0,
  time_step_fract_den                 = 1,
- max_dom                             = {2 if two else 1},
- e_we                                = {_pair(c['e_we'], n['e_we']) if two else c['e_we']},
- e_sn                                = {_pair(c['e_sn'], n['e_sn']) if two else c['e_sn']},
+ max_dom                             = {nd},
+ e_we                                = {_per([d['e_we'] for d in doms])},
+ e_sn                                = {_per([d['e_sn'] for d in doms])},
  e_vert                              = {rep(int(config.get('e_vert', 35)))},
  p_top_requested                     = 5000,
  num_metgrid_levels                  = @NUM_METGRID_LEVELS@,
  num_metgrid_soil_levels             = @NUM_METGRID_SOIL_LEVELS@,
- dx                                  = {_pair(dx, n['dx']) if two else dx},
- dy                                  = {_pair(dx, n['dx']) if two else dx},
- grid_id                             = {_pair(1, 2) if two else 1},
- parent_id                           = {_pair(0, 1) if two else 0},
- i_parent_start                      = {_pair(1, n['i_parent_start']) if two else 1},
- j_parent_start                      = {_pair(1, n['j_parent_start']) if two else 1},
- parent_grid_ratio                   = {_pair(1, n['ratio']) if two else 1},
- parent_time_step_ratio              = {_pair(1, n['ratio']) if two else 1},
+ dx                                  = {_per([d['dx'] for d in doms])},
+ dy                                  = {_per([d['dx'] for d in doms])},
+ grid_id                             = {_per(range(1, nd + 1))},
+ parent_id                           = {_per([d['parent_id'] for d in doms])},
+ i_parent_start                      = {_per([d['i_parent_start'] for d in doms])},
+ j_parent_start                      = {_per([d['j_parent_start'] for d in doms])},
+ parent_grid_ratio                   = {_per([d['ratio'] for d in doms])},
+ parent_time_step_ratio              = {_per([d['ratio'] for d in doms])},
  feedback                            = 1,
  smooth_option                       = 0,
 /

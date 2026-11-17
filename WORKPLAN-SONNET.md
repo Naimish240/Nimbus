@@ -565,3 +565,11 @@ reviews and commits. Backend tests: `cd backend && env/bin/python -m pytest -q`.
       built from data/IFS files (3-hourly), a WRF run from its volumes only. Labels per hour.
 - [x] Expired runs: a completed run whose end_time is in the past has its run dir and volumes
       deleted (status EXPIRED); failed/cancelled runs' files deleted at once. Scheduler job.
+
+## S18: guided "New run" flow on target spacing, 3-level display (owner, 2026-11-17)
+
+- [x] New run as a guided flow (Where / How detailed / When / More options / Summary + Start),
+      built on GET /wrf/plan and /wrf/limits target_dx_m; map shows every level as nested boxes.
+- [x] Daily tab: summary card + "Change" opening the same flow (target spacing/size included).
+- [x] Runs list: "Run again" and "Make this daily"; levels shown (e.g. 18 → 6 → 2 km).
+- [x] 3D, pin and forecast use the finest level covering the pin (d03 > d02 > d01).

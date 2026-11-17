@@ -20,12 +20,14 @@ import {
   isWrf,
   parseSource,
   pickAutoRun,
+  runDxAt,
   validRuns,
   wrfRunId,
   wrfSource,
   type Source,
 } from "@/lib/sources";
-import { extentKm, framingRange, runName, type WrfDraft } from "@/lib/wrf";
+import { fmtDx, fmtSize, framingRange, runName, type WrfDraft } from "@/lib/wrf";
+import { useWrfPlan } from "@/hooks/use-wrf-plan";
 import { WrfPanel, type WrfTab } from "@/components/home/WrfPanel";
 import { ForecastPanel } from "@/components/home/ForecastPanel";
 import { boxAround, surfaceFromGrid, surfaceFromVolume } from "@/lib/fields";
@@ -128,6 +130,11 @@ function AtmosphericFinder() {
   const [wrfTab, setWrfTab] = useState<WrfTab>("daily");
   const [forecastOpen, setForecastOpen] = useState(false);
   const [wrfDraft, setWrfDraft] = useState<WrfDraft | null>(null);
+  const {
+    plan: wrfPlan,
+    loading: wrfPlanLoading,
+    error: wrfPlanError,
+  } = useWrfPlan(wrfOpen ? wrfDraft : null);
   const [frame, setFrame] = useState<{ range: number; nonce: number } | null>(null);
 
   const globeRef = useRef<WeatherGlobeHandle>(null);
@@ -253,32 +260,55 @@ function AtmosphericFinder() {
     ...wrfVolumeQuery(dataRunId ?? "", targetISO),
     enabled: wantRun,
   });
+  // A run has up to three levels: d01 (outermost), d02, d03 (the finest).
+  const hasDomain = (d: "d02" | "d03") =>
+    dataRun?.levels?.some((l) => l.domain === d) ?? (d === "d02" && Boolean(dataRun?.nest));
   const wrfNestQ = useQuery({
     ...wrfVolumeQuery(dataRunId ?? "", targetISO, "d02"),
-    enabled: wantRun && Boolean(dataRun?.nest),
+    enabled: wantRun && hasDomain("d02"),
   });
-  const runVolume = useRun && view === "3d" ? (wrfVolumeQ.data ?? null) : null;
-  const runNest = useRun && view === "3d" ? (wrfNestQ.data ?? null) : null;
+  const wrfNest2Q = useQuery({
+    ...wrfVolumeQuery(dataRunId ?? "", targetISO, "d03"),
+    enabled: wantRun && hasDomain("d03"),
+  });
   const gfsVolume = wantGfsVolume && hasVolumeHour ? (gfsVolumeQ.data ?? null) : null;
+  // The run's loaded volumes, outermost first. Layers take one volume and two nests, filled in order.
+  const runStack = useMemo(
+    () =>
+      useRun && view === "3d"
+        ? [wrfVolumeQ.data, wrfNestQ.data, wrfNest2Q.data].filter((v): v is NonNullable<typeof v> =>
+            Boolean(v),
+          )
+        : [],
+    [useRun, view, wrfVolumeQ.data, wrfNestQ.data, wrfNest2Q.data],
+  );
+  // Under a GFS volume only two nests fit: with three levels the outermost (about GFS's own
+  // resolution) is dropped, so the finest two are drawn.
+  const nests = gfsVolume ? runStack.slice(-2) : runStack.slice(1, 3);
   const volumeQ = onWrf ? wrfVolumeQ : gfsVolumeQ;
-  const volume = onWrf ? runVolume : (gfsVolume ?? runVolume);
-  const volumeNest = onWrf ? runNest : gfsVolume ? runVolume : runNest;
-  const volumeNest2 = onWrf || !gfsVolume ? null : runNest;
+  const volume = gfsVolume ?? runStack[0] ?? null;
+  const volumeNest = nests[0] ?? null;
+  const volumeNest2 = nests[1] ?? null;
   const gridQ = useQuery({
     ...gridQuery(globalModel, targetISO, box),
     enabled: ready && view === "3d" && !onWrf && !volume && !gfsVolumeQ.isPending,
   });
+  // The profile and the header come from the finest level that covers the pin (d03 > d02 > d01).
+  const pinLevel = useMemo(() => {
+    const cands = [
+      { domain: "d03", vol: wrfNest2Q.data },
+      { domain: "d02", vol: wrfNestQ.data },
+      { domain: "d01", vol: wrfVolumeQ.data },
+    ];
+    return (
+      cands.find((c) => c.vol && insideBbox(c.vol.header.grid.bbox, activeCoord)) ??
+      cands.find((c) => c.domain === "d01" && c.vol)
+    );
+  }, [wrfNest2Q.data, wrfNestQ.data, wrfVolumeQ.data, activeCoord]);
   const profile = useMemo(() => {
-    if (useRun && wrfVolumeQ.data) {
-      // Inside the nest the profile comes from its 2 km column.
-      const src =
-        wrfNestQ.data && insideBbox(wrfNestQ.data.header.grid.bbox, activeCoord)
-          ? wrfNestQ.data
-          : wrfVolumeQ.data;
-      return profileFromVolume(src, activeCoord);
-    }
+    if (useRun && pinLevel?.vol) return profileFromVolume(pinLevel.vol, activeCoord);
     return onWrf ? undefined : profileQ.data;
-  }, [useRun, onWrf, wrfVolumeQ.data, wrfNestQ.data, profileQ.data, activeCoord]);
+  }, [useRun, onWrf, pinLevel, profileQ.data, activeCoord]);
   const profileError = onWrf ? wrfVolumeQ.error : profileQ.error;
   const surface = useMemo(() => {
     if (volume) return surfaceFromVolume(volume);
@@ -289,8 +319,16 @@ function AtmosphericFinder() {
     [volume, surface, volumeNest, volumeNest2],
   );
   /** Which forecast the pin shows, for the header line. */
+  const pinDx = pinLevel
+    ? (dataRun?.levels?.find((l) => l.domain === pinLevel.domain)?.dx_m ??
+      (pinLevel.domain === "d01" ? dataRun?.grid_dx_m : null) ??
+      (dataRun ? runDxAt(dataRun, activeCoord) : null))
+    : null;
   const pinSource = useRun
-    ? `WRF ${dataRun?.nest && wrfNestQ.data && insideBbox(wrfNestQ.data.header.grid.bbox, activeCoord) ? "2 km" : "6 km"}${autoRun ? ` · ${runName(autoRun)}` : ""}`
+    ? `WRF ${pinDx ? fmtDx(Math.round(pinDx / 100) * 100) : ""}${autoRun ? ` · ${runName(autoRun)}` : ""}`.replace(
+        "WRF  ",
+        "WRF ",
+      )
     : globalModel.toUpperCase();
 
   const sceneNotice =
@@ -409,8 +447,19 @@ function AtmosphericFinder() {
                   ? {
                       lat: wrfDraft.lat,
                       lon: wrfDraft.lon,
-                      widthKm: extentKm(wrfDraft),
-                      heightKm: extentKm(wrfDraft),
+                      // Every level of the plan, outermost first; before the plan arrives, just
+                      // the area asked for.
+                      levels: wrfPlan?.domains.length
+                        ? wrfPlan.domains.map((d) => ({
+                            sizeKm: d.size_km,
+                            label: `${fmtDx(d.dx_m)} · ${fmtSize(d.size_km)}`,
+                          }))
+                        : [
+                            {
+                              sizeKm: wrfDraft.sizeKm,
+                              label: `${fmtDx(wrfDraft.targetDxM)} · ${fmtSize(wrfDraft.sizeKm)}`,
+                            },
+                          ],
                     }
                   : null
               }
@@ -555,6 +604,9 @@ function AtmosphericFinder() {
           onTab={setWrfTab}
           draft={wrfDraft}
           onDraft={setWrfDraft}
+          plan={wrfPlan}
+          planLoading={wrfPlanLoading}
+          planError={wrfPlanError}
           pinned={location}
           view={view}
           onShowMap={() => setView("2d")}

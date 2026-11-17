@@ -358,8 +358,9 @@ def _finish(job_id: str, exit_code: int) -> None:
         if not list_wrfout(out_dir):
             raise RuntimeError("the run finished but wrote no wrfout files")
         process_run(out_dir, cfg.volume_dir(job_id), run_id=job_id)
-        if list_wrfout(out_dir, "d02"):  # the ~2 km nest
-            process_run(out_dir, os.path.join(cfg.volume_dir(job_id), "d02"), run_id=job_id, domain="d02")
+        for dom in ("d02", "d03"):  # nested domains, finer each (namelist_generator.domains_for)
+            if list_wrfout(out_dir, dom):
+                process_run(out_dir, os.path.join(cfg.volume_dir(job_id), dom), run_id=job_id, domain=dom)
     except Exception as e:  # noqa: BLE001
         _update(job_id, only_if=("RUNNING",), status="FAILED", finished_at=get_utc_now(),
                 error_msg=f"Post-processing failed: {e}")

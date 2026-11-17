@@ -72,8 +72,8 @@ def _wrf_volume(run_id: str, time: Optional[str], domain: str = "d01") -> FileRe
 
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
         raise HTTPException(status_code=400, detail="invalid run_id")
-    if domain not in ("d01", "d02"):
-        raise HTTPException(status_code=400, detail="domain must be d01 or d02")
+    if domain not in ("d01", "d02", "d03"):
+        raise HTTPException(status_code=400, detail="domain must be d01, d02 or d03")
     files = volume_files(run_id, domain)
     if not files:
         raise HTTPException(status_code=404, detail=f"No volumes for WRF run {run_id}")
@@ -127,7 +127,7 @@ def _volume_grib(cycle, hour: int, box: tuple) -> str:
 def get_volume(source: str, time: Optional[str] = Query(None, description="ISO 8601 valid time; default now"),
                bbox: Optional[str] = Query(None, description="west,south,east,north"),
                run_id: Optional[str] = Query(None, description="WRF run id (source=wrf)"),
-               domain: str = Query("d01", description="WRF domain: d01 (parent) or d02 (~2 km nest)")):
+               domain: str = Query("d01", description="WRF domain: d01 (outermost), d02, d03 (finest)")):
     if source.lower() == "wrf":
         if not run_id:
             raise HTTPException(status_code=400, detail="source=wrf needs run_id")

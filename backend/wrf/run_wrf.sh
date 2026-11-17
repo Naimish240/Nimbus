@@ -172,6 +172,7 @@ fi
     echo "nprocs=$NPROCS"
     echo "wrfout_files=$(ls "$RUN_DIR"/output/wrfout_d01_* | wc -l)"
     echo "wrfout_files_d02=$(ls "$RUN_DIR"/output/wrfout_d02_* 2>/dev/null | wc -l)"
+    echo "wrfout_files_d03=$(ls "$RUN_DIR"/output/wrfout_d03_* 2>/dev/null | wc -l)"
     echo "run_dir_bytes=$(du -sb "$RUN_DIR" | cut -f1)"
 } > "$RUN_DIR/output/summary.txt"
 cat "$RUN_DIR/output/summary.txt"

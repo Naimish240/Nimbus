@@ -108,3 +108,29 @@ def test_finest_then_newest_run_wins(monkeypatch):
     monkeypatch.setattr(point, "_runs_covering", lambda lat, lon: [
         run("2", "2026111612", "b", {"d01": 6000}), run("1", "2026111600", "a", {"d01": 6000})])
     assert point.point_series(28.6, 77.2)["hours"][0]["run_id"] == "2"
+
+
+def test_three_level_run_prefers_d03_and_labels_real_dx(monkeypatch):
+    t0 = dt.datetime(2026, 11, 16, tzinfo=dt.timezone.utc)
+
+    class Cycle:
+        init = t0
+        hours = [0]
+        files = {0: "/x/gfs_20261116_t00z_f000.grib2"}
+
+        def valid_time(self, h):
+            return t0
+
+    monkeypatch.setattr(point.ff, "latest_cycle", lambda s: Cycle())
+    monkeypatch.setattr(point.point_cube, "ensure_cubes", lambda paths: None)
+    monkeypatch.setattr(point.point_cube, "sample", lambda c, lat, lon: dict(t2=10.0))
+    monkeypatch.setattr(point, "_wrf_point", lambda path, lat, lon: dict(t2=1.0))
+    doms = {d: {"dx_m": dx, "files": {t0: f"{d}_x"}} for d, dx in
+            {"d01": 18000, "d02": 6000, "d03": 2000}.items()}
+    monkeypatch.setattr(point, "_runs_covering", lambda lat, lon: [
+        {"run_id": "1", "init": "2026111600", "name": "Delhi", "domains": doms}])
+    h = point.point_series(28.6, 77.2)["hours"][0]
+    assert (h["source"], h["label"]) == ("d03", "WRF 2 km · Delhi")
+    del doms["d03"]
+    h = point.point_series(28.6, 77.2)["hours"][0]
+    assert (h["source"], h["label"]) == ("d02", "WRF 6 km · Delhi")

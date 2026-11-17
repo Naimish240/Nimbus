@@ -72,6 +72,7 @@ function CondIcon({ c, className }: { c: Condition; className?: string }) {
 }
 
 const SOURCE_STYLE: Record<PointSource, string> = {
+  d03: "bg-emerald-500/25 text-emerald-200 border-emerald-400/40",
   d02: "bg-emerald-500/25 text-emerald-200 border-emerald-400/40",
   d01: "bg-sky-500/25 text-sky-200 border-sky-400/40",
   gfs: "bg-white/10 text-white/70 border-white/20",
@@ -261,7 +262,7 @@ export function ForecastPanel({
                         {(h.precip ?? 0) >= 0.1 ? `${(h.precip ?? 0).toFixed(1)}` : ""}
                       </span>
                       <span
-                        className={`h-1 w-1 rounded-full ${h.source === "gfs" ? "bg-white/30" : h.source === "ifs" ? "bg-violet-300" : h.source === "d02" ? "bg-emerald-300" : "bg-sky-300"}`}
+                        className={`h-1 w-1 rounded-full ${h.source === "gfs" ? "bg-white/30" : h.source === "ifs" ? "bg-violet-300" : h.source === "d02" || h.source === "d03" ? "bg-emerald-300" : "bg-sky-300"}`}
                         title={h.label ?? data.sources[h.source]}
                       />
                     </div>

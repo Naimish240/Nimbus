@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { globalModelOf, insideBbox, parseSource, pickAutoRun, validRuns } from "./sources";
+import {
+  finestLevelAt,
+  globalModelOf,
+  insideBbox,
+  parseSource,
+  pickAutoRun,
+  runDxAt,
+  validRuns,
+} from "./sources";
 
 const delhiRun = {
   id: "d1",
@@ -77,5 +85,29 @@ describe("the source choice", () => {
     expect(validRuns([delhiRun], now)).toHaveLength(1);
     expect(validRuns([delhiRun], Date.parse("2026-11-16T01:30:00Z"))).toHaveLength(0);
     expect(validRuns([{ valid_times: [] }], now)).toHaveLength(0);
+  });
+});
+
+describe("finest level at a place", () => {
+  const run = {
+    id: "r",
+    grid_dx_m: 18000,
+    bbox: [70, 15, 90, 40] as [number, number, number, number],
+    levels: [
+      { domain: "d01", bbox: [70, 15, 90, 40] as [number, number, number, number], dx_m: 18000 },
+      { domain: "d02", bbox: [75, 25, 80, 30] as [number, number, number, number], dx_m: 6000 },
+      { domain: "d03", bbox: [77, 28, 78, 29] as [number, number, number, number], dx_m: 2000 },
+    ],
+  };
+  it("is d03 > d02 > d01 where they cover", () => {
+    expect(finestLevelAt(run, { lon: 77.5, lat: 28.5 })).toEqual({ domain: "d03", dx_m: 2000 });
+    expect(finestLevelAt(run, { lon: 76, lat: 26 })).toEqual({ domain: "d02", dx_m: 6000 });
+    expect(finestLevelAt(run, { lon: 71, lat: 16 })).toEqual({ domain: "d01", dx_m: 18000 });
+  });
+  it("still understands runs with only a nest", () => {
+    const { levels: _l, ...old } = run;
+    expect(
+      runDxAt({ ...old, nest: { bbox: [75, 25, 80, 30], dx_m: 2000 } }, { lon: 76, lat: 26 }),
+    ).toBe(2000);
   });
 });

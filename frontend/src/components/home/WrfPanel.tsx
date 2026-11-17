@@ -1,45 +1,59 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import {
   cancelWrfJob,
   setDailyLocation,
-  type DailyOptions,
   submitWrfRun,
   wrfDailyQuery,
-  wrfEstimateQuery,
   wrfJobsQuery,
   wrfLimitsQuery,
   wrfLogsQuery,
+  wrfPlanQuery,
   wrfRunsQuery,
 } from "@/lib/api";
 import type {
   WrfDaily,
-  WrfDailyLocation,
   WrfJob,
+  WrfLimits,
+  WrfPlan,
   WrfProjection,
   WrfRun,
   WrfSeed,
   WrfStatus,
 } from "@/lib/api-types";
 import {
+  applyPreset,
+  chainText,
   defaultDraft,
-  dxChoices,
-  extentKm,
+  draftFromDaily,
+  draftFromRun,
+  durationText,
+  fmtDx,
   fmtLatLon,
+  fmtSize,
   hourChoices,
+  LATEST,
   localTime,
-  maxSide,
+  nextDailyRun,
   PHYSICS_CHOICES,
+  PRESETS,
+  presetOf,
   PROJECTION_CHOICES,
   projectionHint,
+  readyText,
   recentCycles,
-  seedName,
-  runAreaKm,
+  relativeTime,
+  runChainText,
   runName,
+  seedName,
   SEED_CHOICES,
+  sizeRangeKm,
+  targetDxChoices,
+  toDailyOptions,
   toSubmit,
+  withTargetDx,
   type WrfDraft,
 } from "@/lib/wrf";
 import { StatusView } from "@/components/home/StatusView";
@@ -144,16 +158,26 @@ function JobRow({
   job,
   run,
   password,
+  highlight,
   onOpen,
+  onAgain,
+  onMakeDaily,
 }: {
   job: WrfJob;
-  /** The completed-run record (has the nest), when the job is completed. */
+  /** The completed-run record (has the levels), when the job is completed. */
   run?: WrfRun | undefined;
   password: string;
+  highlight: boolean;
   onOpen: (runId: string) => void;
+  onAgain: (job: WrfJob, run: WrfRun | undefined) => void;
+  onMakeDaily: (job: WrfJob, run: WrfRun | undefined) => void;
 }) {
   const queryClient = useQueryClient();
   const [showLog, setShowLog] = useState(false);
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (highlight) ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [highlight]);
   const active = job.status === "RUNNING" || job.status === "QUEUED";
   const cancel = useMutation({
     mutationFn: () => cancelWrfJob(password, job.id),
@@ -163,46 +187,41 @@ function JobRow({
     },
     onError: (e: Error) => toast.error("Could not cancel", { description: e.message }),
   });
-  const title = runName(job);
-  const area = runAreaKm(job);
-  const nest = (run?.nest ?? null) as WrfRun["nest"] | null;
+  const chain = runChainText({ ...job, ...(run?.levels ? { levels: run.levels } : {}) });
   const projection =
     job.projection === "auto" || !job.projection
       ? job.projection_used
         ? `auto (${job.projection_used})`
         : "auto"
       : job.projection;
-  const dxKm = job.grid_dx_m ? job.grid_dx_m / 1000 : null;
   const details: [string, string][] = [
     [
-      "Area",
-      [
-        job.center_lat !== null && job.center_lon !== null
-          ? fmtLatLon(job.center_lat, job.center_lon)
-          : null,
-        area,
-      ]
-        .filter(Boolean)
-        .join(" · ") || "–",
+      "Place",
+      job.center_lat !== null && job.center_lon !== null
+        ? fmtLatLon(job.center_lat, job.center_lon)
+        : "–",
     ],
+    ["Levels", chain ?? "–"],
     ["Start", `${localTime(job.start_time)}`],
     ["End", `${localTime(job.end_time)} (${job.duration_h} h)`],
     ["Seed", job.seed_model.toUpperCase()],
     ["Projection", projection],
-    [
-      "Resolution",
-      dxKm
-        ? `${dxKm} km${nest ? ` + ${nest.dx_m ? nest.dx_m / 1000 : Math.round((dxKm / 3) * 10) / 10} km nest` : ""}`
-        : "–",
-    ],
   ];
+  const BTN =
+    "rounded-lg border border-white/20 bg-white/[0.07] px-2.5 py-1 font-mono text-[10px] font-bold text-foreground hover:bg-white/15";
   return (
-    <li className="rounded-xl border border-white/15 bg-white/[0.06] p-3">
+    <li
+      ref={ref}
+      className={`rounded-xl border p-3 ${highlight ? "border-primary/70 bg-primary/10 ring-2 ring-primary/40" : "border-white/15 bg-white/[0.06]"}`}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate font-mono text-xs font-bold text-foreground">{title}</p>
+          <p className="truncate font-mono text-xs font-bold text-foreground">{runName(job)}</p>
           {job.label === "daily" && (
             <span className="font-mono text-[10px] text-muted-foreground">daily · </span>
+          )}
+          {highlight && (
+            <span className="font-mono text-[10px] font-bold text-primary">new · </span>
           )}
           <span className="font-mono text-[10px] text-muted-foreground">{job.id.slice(0, 8)}</span>
         </div>
@@ -248,6 +267,12 @@ function JobRow({
             View in 3D
           </button>
         )}
+        <button type="button" onClick={() => onAgain(job, run)} className={BTN}>
+          Run again
+        </button>
+        <button type="button" onClick={() => onMakeDaily(job, run)} className={BTN}>
+          Make this daily
+        </button>
         {active && (
           <button
             type="button"
@@ -272,42 +297,481 @@ function JobRow({
   );
 }
 
-/** Side panel for WRF: plan a run (the box on the map follows these settings) and watch jobs. */
-/** The daily run: one place, set by the owner with the WRF password, forecast every day. Anyone
- *  can still pin anywhere; outside this run's area the app shows GFS. */
-function DailySection({
+/** The levels of a plan as a chain of small pills: "18 km · 1080 km → 6 km · 360 km → 2 km · 120 km
+ *  (yours)", with a note for levels that simulate storms directly. */
+function LevelChain({ plan, loading }: { plan: WrfPlan | undefined; loading: boolean }) {
+  if (!plan) {
+    return (
+      <p className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+        <Loader2 className="h-3 w-3 animate-spin" /> Working out the levels…
+      </p>
+    );
+  }
+  const last = plan.domains.length - 1;
+  const direct = plan.domains.filter((d) => !d.cumulus);
+  return (
+    <div className={`flex flex-col gap-1 ${loading ? "opacity-60" : ""}`}>
+      <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
+        {plan.domains.map((d, i) => (
+          <span key={d.level} className="flex items-center gap-1">
+            {i > 0 && <span className="text-muted-foreground">→</span>}
+            <span
+              className={`rounded-md border px-1.5 py-0.5 ${i === last ? "border-primary/60 bg-primary/20 font-bold text-primary" : "border-white/15 bg-white/[0.06]"}`}
+            >
+              {fmtDx(d.dx_m)} · {fmtSize(d.size_km)}
+              {i === last && plan.domains.length > 1 ? " (yours)" : ""}
+            </span>
+          </span>
+        ))}
+      </div>
+      {direct.length > 0 && (
+        <p className="font-mono text-[10px] text-muted-foreground">
+          {direct.map((d) => fmtDx(d.dx_m)).join(", ")}: storms simulated directly
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Section({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-3">
+      <h3 className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-wider">
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground">
+          {n}
+        </span>
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-bold ${active ? "border-primary bg-primary text-primary-foreground" : "border-white/15 bg-white/[0.07] text-muted-foreground hover:text-foreground"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Current time in ms, refreshed every 30 s (for "ready about 13:40"). */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+const LENGTH_CHIPS = [6, 12, 24];
+
+/** The guided flow: Where / How detailed / When / More options / Summary + Start. Used for a
+ *  one-off run and (mode "daily") for changing the daily run. */
+function RunFlow({
+  draft,
+  set,
+  limits,
+  plan,
+  planLoading,
+  planError,
+  pinned,
+  view,
+  onShowMap,
+  activeCount,
+  canStart,
+  pending,
+  onStart,
+  onCancel,
+}: {
+  draft: WrfDraft;
+  set: (patch: Partial<WrfDraft>) => void;
+  limits: WrfLimits;
+  plan: WrfPlan | undefined;
+  planLoading: boolean;
+  planError: Error | null;
+  pinned: { lat: number; lon: number };
+  view: "2d" | "3d";
+  onShowMap: () => void;
+  activeCount: number;
+  canStart: boolean;
+  pending: boolean;
+  onStart: () => void;
+  onCancel: () => void;
+}) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const daily = draft.mode === "daily";
+  const preset = presetOf(draft);
+  const [customOpen, setCustomOpen] = useState(preset === "custom");
+  const showCustom = customOpen || preset === "custom";
+  const [lo, hi] = sizeRangeKm(limits);
+  const lengths = hourChoices(limits);
+  const chips = LENGTH_CHIPS.filter((h) => h <= limits.max_hours);
+  const cycles = recentCycles(limits, new Date(), draft.seed);
+  const errors = [...(plan?.errors ?? []), ...(planError ? [planError.message] : [])];
+  const projectionUsed = plan?.projection_used;
+  const now = useNow();
+  const ready = plan ? readyText(plan.estimated_minutes, now, activeCount) : "…";
+  const rows: [string, string][] = [
+    ["Place", fmtLatLon(draft.lat, draft.lon)],
+    ["Levels", plan ? chainText(plan.domains) : "…"],
+    ["Seed", seedName(draft.seed)],
+    [
+      "Projection",
+      draft.projection === "auto"
+        ? `auto${projectionUsed ? ` (${projectionUsed})` : ""}`
+        : draft.projection,
+    ],
+    ["Length", `${draft.hours} h`],
+    [
+      "Starts from",
+      daily
+        ? "the daily cycle, every day"
+        : draft.cycle === LATEST
+          ? `the latest ${seedName(draft.seed)} forecast`
+          : `${seedName(draft.seed)} cycle ${new Date(draft.cycle).toUTCString().slice(5, 22)}Z`,
+    ],
+    ...(plan && !daily
+      ? ([
+          ["Run time", durationText(plan.estimated_minutes)],
+          ["Done", ready],
+        ] as [string, string][])
+      : plan
+        ? ([["Run time", `${durationText(plan.estimated_minutes)} each day`]] as [string, string][])
+        : []),
+  ];
+  return (
+    <div className="flex flex-col gap-3">
+      {daily && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-primary/40 bg-primary/10 p-2 font-mono text-[11px]">
+          <span>Changing the daily run. Nothing runs until you save.</span>
+          <button type="button" onClick={onCancel} className="shrink-0 font-bold text-primary">
+            Cancel
+          </button>
+        </div>
+      )}
+
+      <Section n={1} title="Where">
+        <p className="font-mono text-sm font-bold">{fmtLatLon(draft.lat, draft.lon)}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => set({ lat: pinned.lat, lon: pinned.lon })}
+            className="rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1.5 font-mono text-[11px] font-bold text-primary"
+          >
+            Use the pin ({fmtLatLon(pinned.lat, pinned.lon)})
+          </button>
+        </div>
+        {view === "2d" ? (
+          <p className="font-mono text-[10px] text-muted-foreground">
+            or tap the map / drag the yellow handle. The boxes show every level.
+          </p>
+        ) : (
+          <button
+            type="button"
+            onClick={onShowMap}
+            className="self-start rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+          >
+            or go to the map to tap a place or drag the box
+          </button>
+        )}
+      </Section>
+
+      <Section n={2} title="How detailed">
+        <div className="flex flex-wrap gap-1.5">
+          {PRESETS.map((p) => (
+            <Chip
+              key={p.id}
+              active={preset === p.id}
+              onClick={() => {
+                setCustomOpen(false);
+                onPreset(p.id);
+              }}
+            >
+              {p.label} · {fmtDx(p.dxM)}
+            </Chip>
+          ))}
+          <Chip
+            active={showCustom && preset === "custom"}
+            onClick={() => setCustomOpen(!showCustom)}
+          >
+            Custom
+          </Chip>
+        </div>
+        {showCustom && (
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Grid spacing">
+              <select
+                className={FIELD}
+                value={draft.targetDxM}
+                onChange={(e) => onTarget(Number(e.target.value))}
+              >
+                {targetDxChoices(limits).map((d) => (
+                  <option key={d} value={d}>
+                    {fmtDx(d)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Area (km across)">
+              <input
+                className={FIELD}
+                type="number"
+                min={lo}
+                max={hi}
+                step={10}
+                value={draft.sizeKm}
+                onChange={(e) =>
+                  set({ sizeKm: Math.min(hi, Math.max(lo, Number(e.target.value) || lo)) })
+                }
+              />
+            </Field>
+            <input
+              type="range"
+              aria-label="Area in km"
+              className="col-span-2 w-full accent-primary"
+              min={lo}
+              max={hi}
+              step={10}
+              value={draft.sizeKm}
+              onChange={(e) => set({ sizeKm: Number(e.target.value) })}
+            />
+          </div>
+        )}
+        <LevelChain plan={plan} loading={planLoading} />
+      </Section>
+
+      {!daily && (
+        <Section n={3} title="When">
+          <Field label={`Starts from (${seedName(draft.seed)}, UTC)`}>
+            <select
+              className={FIELD}
+              value={draft.cycle}
+              onChange={(e) => set({ cycle: e.target.value })}
+            >
+              <option value={LATEST}>
+                Latest forecast
+                {cycles[0] ? ` (${new Date(cycles[0]).toUTCString().slice(5, 22)}Z)` : ""}
+              </option>
+              {cycles.map((c) => (
+                <option key={c} value={c}>
+                  {new Date(c).toUTCString().slice(5, 22)}Z
+                </option>
+              ))}
+            </select>
+          </Field>
+          <LengthPicker draft={draft} set={set} chips={chips} lengths={lengths} />
+        </Section>
+      )}
+      {daily && (
+        <Section n={3} title="How long">
+          <LengthPicker draft={draft} set={set} chips={chips} lengths={lengths} />
+        </Section>
+      )}
+
+      <section className="rounded-xl border border-white/10 bg-white/[0.04]">
+        <button
+          type="button"
+          onClick={() => setMoreOpen(!moreOpen)}
+          aria-expanded={moreOpen}
+          className="flex w-full items-center justify-between gap-2 p-3 font-mono text-[11px] font-bold uppercase tracking-wider"
+        >
+          <span className="flex items-center gap-2">
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/15 text-[10px]">
+              4
+            </span>
+            More options
+          </span>
+          {moreOpen ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </button>
+        {moreOpen && (
+          <div className="flex flex-col gap-3 px-3 pb-3">
+            <div className="grid grid-cols-2 gap-2">
+              <SeedSelect
+                value={draft.seed}
+                onChange={(v) =>
+                  set({ seed: v, ...(draft.cycle === LATEST ? {} : { cycle: LATEST }) })
+                }
+              />
+              {!daily && (
+                <Field label="Physics">
+                  <select
+                    className={FIELD}
+                    value={draft.physics}
+                    onChange={(e) => set({ physics: e.target.value as WrfDraft["physics"] })}
+                  >
+                    {PHYSICS_CHOICES.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+            </div>
+            <ProjectionSelect value={draft.projection} onChange={(v) => set({ projection: v })} />
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Centre latitude">
+                <input
+                  className={FIELD}
+                  type="number"
+                  step="0.01"
+                  value={draft.lat.toFixed(2)}
+                  onChange={(e) => set({ lat: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Centre longitude">
+                <input
+                  className={FIELD}
+                  type="number"
+                  step="0.01"
+                  value={draft.lon.toFixed(2)}
+                  onChange={(e) => set({ lon: Number(e.target.value) })}
+                />
+              </Field>
+            </div>
+            <Field label={daily ? "Name prefix (optional)" : "Name (optional)"}>
+              <input
+                className={FIELD}
+                value={draft.name}
+                maxLength={daily ? 40 : 80}
+                placeholder={daily ? "Daily" : "e.g. Delhi monsoon test"}
+                onChange={(e) => set({ name: e.target.value })}
+              />
+            </Field>
+          </div>
+        )}
+      </section>
+
+      <Section n={5} title="Summary">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-[11px]">
+          {rows.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="uppercase tracking-widest text-muted-foreground">{k}</dt>
+              <dd className="min-w-0 break-words font-bold">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {errors.length > 0 && (
+          <ul className="flex flex-col gap-1 rounded-lg bg-red-500/10 p-2 font-mono text-[11px] text-red-200">
+            {errors.map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          disabled={!canStart || !plan || errors.length > 0 || pending}
+          onClick={onStart}
+          className="rounded-xl bg-primary px-3 py-2.5 font-mono text-xs font-bold text-primary-foreground disabled:opacity-40"
+        >
+          {pending ? "Submitting…" : daily ? "Save as daily" : "Start run"}
+        </button>
+        {!canStart && (
+          <p className="font-mono text-[10px] text-muted-foreground">
+            Enter the WRF password below to {daily ? "save" : "start"}.
+          </p>
+        )}
+      </Section>
+    </div>
+  );
+
+  function onPreset(id: string) {
+    const d = applyPreset(draft, id);
+    set({ targetDxM: d.targetDxM, sizeKm: d.sizeKm });
+  }
+  function onTarget(dxM: number) {
+    const d = withTargetDx(draft, dxM, limits);
+    set({ targetDxM: d.targetDxM, sizeKm: d.sizeKm });
+  }
+}
+
+function LengthPicker({
+  draft,
+  set,
+  chips,
+  lengths,
+}: {
+  draft: WrfDraft;
+  set: (patch: Partial<WrfDraft>) => void;
+  chips: number[];
+  lengths: number[];
+}) {
+  const other = !chips.includes(draft.hours);
+  return (
+    <div className="flex flex-col gap-1">
+      <span className={LABEL}>Length</span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {chips.map((h) => (
+          <Chip key={h} active={draft.hours === h} onClick={() => set({ hours: h })}>
+            {h} h
+          </Chip>
+        ))}
+        <select
+          aria-label="Other length"
+          className={`${FIELD} !w-auto ${other ? "border-primary/60" : ""}`}
+          value={other ? draft.hours : ""}
+          onChange={(e) => e.target.value && set({ hours: Number(e.target.value) })}
+        >
+          <option value="">other…</option>
+          {lengths.map((h) => (
+            <option key={h} value={h}>
+              {h} h
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/** The daily run at a glance, with a button that opens the flow to change it. */
+function DailySummary({
   daily,
   loading,
-  pinned,
   limits,
-  canSubmit,
-  pending,
-  onUsePin,
+  onChange,
 }: {
   daily: WrfDaily | undefined;
   loading: boolean;
-  pinned: { lat: number; lon: number };
-  limits: { max_hours: number; interval_hours: number } | undefined;
-  canSubmit: boolean;
-  pending: boolean;
-  onUsePin: (options: DailyOptions) => void;
+  limits: WrfLimits | undefined;
+  onChange: () => void;
 }) {
-  const loc: WrfDailyLocation | null | undefined = daily?.location;
-  const [hours, setHours] = useState(24);
-  const [projection, setProjection] = useState<WrfProjection>("auto");
-  const [seed, setSeed] = useState<WrfSeed>("gfs");
-  const [prefix, setPrefix] = useState("");
-  // Start the options from what is stored (once it has loaded).
-  const [seeded, setSeeded] = useState(false);
-  useEffect(() => {
-    if (seeded || !daily) return;
-    setSeeded(true);
-    setHours(loc?.hours ?? daily.hours ?? 24);
-    setProjection(loc?.projection ?? "auto");
-    setSeed(loc?.seed_model ?? "gfs");
-    setPrefix(loc?.name_prefix ?? "");
-  }, [seeded, daily, loc]);
-
+  const loc = daily?.location;
+  const dx = loc?.target_dx_m ?? limits?.default_target?.dx_m ?? 2000;
+  const size = loc?.target_size_km ?? limits?.default_target?.size_km ?? 120;
+  const hours = loc?.hours ?? daily?.hours ?? 24;
+  const seed: WrfSeed = loc?.seed_model ?? "gfs";
+  const planQ = useQuery({
+    ...wrfPlanQuery({
+      targetDxM: dx,
+      sizeKm: size,
+      hours,
+      lat: loc?.center_lat ?? 0,
+      lon: loc?.center_lon ?? 0,
+      projection: loc?.projection ?? "auto",
+      seed,
+    }),
+    enabled: Boolean(loc),
+  });
   if (loading) {
     return (
       <p className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
@@ -315,101 +779,45 @@ function DailySection({
       </p>
     );
   }
-  const maxH = limits?.max_hours ?? 48;
-  const step = limits?.interval_hours ?? 3;
-  const lengths = Array.from({ length: Math.floor(maxH / step) }, (_, i) => (i + 1) * step);
-  if (!lengths.includes(hours)) lengths.push(hours);
-  lengths.sort((x, y) => x - y);
-  const stored = loc
+  const next = nextDailyRun(daily?.cycle_hour ?? 0, seed);
+  const rows: [string, string][] = loc
     ? [
-        `${loc.hours ?? daily?.hours ?? 24} h`,
-        `projection ${loc.projection ?? "auto"}`,
-        `from ${(loc.seed_model ?? "gfs").toUpperCase()}`,
-        loc.name_prefix ? `name "${loc.name_prefix}"` : null,
+        ["Place", fmtLatLon(loc.center_lat, loc.center_lon)],
+        ["Levels", planQ.data ? chainText(planQ.data.domains) : `${fmtDx(dx)} · ${fmtSize(size)}`],
+        ["Length", `${hours} h`],
+        ["Seed", seedName(seed)],
+        [
+          "Projection",
+          loc.projection && loc.projection !== "auto"
+            ? loc.projection
+            : `auto${planQ.data ? ` (${planQ.data.projection_used})` : ""}`,
+        ],
+        ["Next run", `${localTime(next)} (${relativeTime(next)})`],
       ]
-        .filter(Boolean)
-        .join(" · ")
-    : null;
+    : [];
   return (
-    <div className="flex flex-col gap-3 font-mono text-xs">
-      <p className="text-muted-foreground">
-        A WRF forecast (6 km, with a 2 km nest over the centre) is made every day from the{" "}
-        {String(daily?.cycle_hour ?? 0).padStart(2, "0")}Z cycle for one place. Inside its area the
-        app shows it automatically; everywhere else it shows GFS.
-      </p>
-      <div className="rounded-xl bg-white/[0.06] p-3">
-        <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Location</div>
-        <div className="mt-1 text-sm font-bold">
-          {loc ? fmtLatLon(loc.center_lat, loc.center_lon) : "Not set"}
-        </div>
-        {loc && <div className="text-[10px] text-muted-foreground">since {loc.set_at}</div>}
-        {stored && <div className="mt-1 text-[10px] text-muted-foreground">{stored}</div>}
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="Length">
-          <select
-            className={FIELD}
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
-          >
-            {lengths.map((h) => (
-              <option key={h} value={h}>
-                {h} h
-              </option>
-            ))}
-          </select>
-        </Field>
-        <SeedSelect value={seed} onChange={setSeed} />
-      </div>
-      <ProjectionSelect value={projection} onChange={setProjection} />
-      <Field label="Name prefix (optional)">
-        <input
-          className={FIELD}
-          value={prefix}
-          maxLength={40}
-          placeholder="Daily"
-          onChange={(e) => setPrefix(e.target.value)}
-        />
-      </Field>
-      <button
-        type="button"
-        onClick={() =>
-          onUsePin({
-            hours,
-            projection,
-            seed_model: seed,
-            ...(prefix.trim() ? { name_prefix: prefix.trim() } : {}),
-          })
-        }
-        disabled={!canSubmit}
-        className="rounded-xl bg-primary px-3 py-2 font-bold text-primary-foreground disabled:opacity-40"
-      >
-        {pending ? "Setting…" : `Use the pin (${fmtLatLon(pinned.lat, pinned.lon)})`}
-      </button>
-      {!canSubmit && !pending && (
-        <p className="text-[11px] text-muted-foreground">
-          Enter the WRF password below to change it.
-        </p>
-      )}
-      {(daily?.runs ?? []).length > 0 && (
-        <div className="flex flex-col gap-1">
-          <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
-            Recent days
-          </div>
-          {daily!.runs.map((r) => (
-            <div
-              key={r.id}
-              className="flex justify-between gap-2 rounded-lg bg-white/[0.04] px-2 py-1"
-            >
-              <span className="min-w-0 truncate">{r.name || r.init_time}</span>
-              <span className="shrink-0">
-                {r.status}
-                {r.status === "RUNNING" ? ` ${Math.round(r.progress ?? 0)}%` : ""}
-              </span>
+    <div className="rounded-xl border border-white/15 bg-white/[0.06] p-3 font-mono text-xs">
+      <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Daily run</div>
+      {loc ? (
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+          {rows.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="uppercase tracking-widest text-muted-foreground">{k}</dt>
+              <dd className="min-w-0 break-words font-bold">{v}</dd>
             </div>
           ))}
-        </div>
+        </dl>
+      ) : (
+        <p className="mt-1 text-sm font-bold">Not set</p>
       )}
+      <button
+        type="button"
+        onClick={onChange}
+        disabled={!limits}
+        className="mt-3 rounded-lg border border-primary/40 bg-primary/20 px-3 py-1.5 font-bold text-primary hover:bg-primary/30 disabled:opacity-40"
+      >
+        {loc ? "Change" : "Set up"}
+      </button>
     </div>
   );
 }
@@ -421,6 +829,9 @@ export function WrfPanel({
   onTab,
   draft,
   onDraft,
+  plan,
+  planLoading,
+  planError,
   pinned,
   view,
   onShowMap,
@@ -430,7 +841,11 @@ export function WrfPanel({
   tab: WrfTab;
   onTab: (t: WrfTab) => void;
   draft: WrfDraft | null;
-  onDraft: (d: WrfDraft) => void;
+  onDraft: (d: WrfDraft | null) => void;
+  /** What /wrf/plan says the draft would run (fetched by the page, which also draws it). */
+  plan: WrfPlan | undefined;
+  planLoading: boolean;
+  planError: Error | null;
   /** Where the user last pinned, offered as the domain centre. */
   pinned: { lat: number; lon: number };
   view: "2d" | "3d";
@@ -441,6 +856,7 @@ export function WrfPanel({
   const queryClient = useQueryClient();
   const setTab = onTab;
   const [password, setPassword] = usePassword();
+  const [highlight, setHighlight] = useState<string | null>(null);
   const limitsQ = useQuery(wrfLimitsQuery());
   const jobsQ = useQuery(wrfJobsQuery());
   const runsQ = useQuery(wrfRunsQuery());
@@ -450,25 +866,20 @@ export function WrfPanel({
   useEffect(() => {
     if (limits && !draft) onDraft(defaultDraft(pinned.lat, pinned.lon, limits));
   }, [limits, draft, onDraft, pinned.lat, pinned.lon]);
-
-  const hours = draft?.hours ?? 6;
-  const estimateQ = useQuery({
-    ...wrfEstimateQuery(
-      (draft?.dxKm ?? 9) * 1000,
-      draft?.points ?? 100,
-      draft?.points ?? 100,
-      hours,
-    ),
-    enabled: Boolean(draft),
-  });
+  useEffect(() => {
+    if (!highlight) return;
+    const id = setTimeout(() => setHighlight(null), 12_000);
+    return () => clearTimeout(id);
+  }, [highlight]);
 
   const submit = useMutation({
-    mutationFn: () => submitWrfRun(password, toSubmit(draft!)),
+    mutationFn: () => submitWrfRun(password, toSubmit(draft!, limits!)),
     onSuccess: (r) => {
       toast.success("WRF run queued", {
         description: `About ${Math.round(r.estimated_minutes)} min once it starts.`,
       });
       void queryClient.invalidateQueries({ queryKey: ["wrf"] });
+      setHighlight(r.job_id);
       setTab("jobs");
     },
     onError: (e: Error) => toast.error("Run not accepted", { description: e.message }),
@@ -476,21 +887,41 @@ export function WrfPanel({
 
   const dailyQ = useQuery(wrfDailyQuery());
   const setDaily = useMutation({
-    mutationFn: (options: DailyOptions) =>
-      setDailyLocation(password, pinned.lat, pinned.lon, options),
+    mutationFn: () => setDailyLocation(password, draft!.lat, draft!.lon, toDailyOptions(draft!)),
     onSuccess: () => {
-      toast.success("Daily WRF location set", {
-        description: "Today's run is queued; it repeats every day until you set a new place.",
+      toast.success("Daily WRF run saved", {
+        description: "Today's run is queued; it repeats every day until you change it.",
       });
       void queryClient.invalidateQueries({ queryKey: ["wrf"] });
+      resetDraft();
+      setTab("daily");
     },
-    onError: (e: Error) => toast.error("Location not accepted", { description: e.message }),
+    onError: (e: Error) => toast.error("Daily run not accepted", { description: e.message }),
   });
 
+  const resetDraft = () => {
+    if (limits) onDraft(defaultDraft(pinned.lat, pinned.lon, limits));
+  };
   const runById = new Map((runsQ.data ?? []).map((r) => [r.id, r]));
   const set = (patch: Partial<WrfDraft>) => draft && onDraft({ ...draft, ...patch });
   const jobs = jobsQ.data ?? [];
   const activeCount = jobs.filter((j) => j.status === "QUEUED" || j.status === "RUNNING").length;
+
+  const openFlow = (d: WrfDraft) => {
+    onDraft(d);
+    setTab("new");
+  };
+  const again = (job: WrfJob, run: WrfRun | undefined, mode: "run" | "daily") => {
+    if (!limits) return;
+    openFlow(
+      draftFromRun(
+        { ...job, ...(run?.levels ? { levels: run.levels } : {}) },
+        limits,
+        mode,
+        pinned,
+      ),
+    );
+  };
 
   return (
     <aside className="pointer-events-auto absolute bottom-3 right-3 top-20 z-30 flex w-[min(92vw,380px)] flex-col overflow-hidden rounded-3xl border border-white/25 bg-slate-900/55 text-foreground shadow-2xl backdrop-blur-3xl sm:top-24">
@@ -532,169 +963,65 @@ export function WrfPanel({
             WRF is unavailable: {limitsQ.error.message}
           </p>
         ) : tab === "daily" ? (
-          <DailySection
-            daily={dailyQ.data}
-            loading={dailyQ.isPending}
-            pinned={pinned}
-            limits={limits}
-            canSubmit={Boolean(password) && !setDaily.isPending}
-            pending={setDaily.isPending}
-            onUsePin={(o) => setDaily.mutate(o)}
-          />
+          <div className="flex flex-col gap-3 font-mono text-xs">
+            <p className="text-muted-foreground">
+              One place is forecast with WRF every day. Inside its area the app shows it
+              automatically; everywhere else it shows GFS.
+            </p>
+            <DailySummary
+              daily={dailyQ.data}
+              loading={dailyQ.isPending}
+              limits={limits}
+              onChange={() =>
+                limits &&
+                openFlow(draftFromDaily(dailyQ.data?.location, dailyQ.data?.hours, limits, pinned))
+              }
+            />
+            {(dailyQ.data?.runs ?? []).length > 0 && (
+              <div className="flex flex-col gap-1">
+                <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                  Recent days
+                </div>
+                {dailyQ.data!.runs.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex justify-between gap-2 rounded-lg bg-white/[0.04] px-2 py-1"
+                  >
+                    <span className="min-w-0 truncate">{r.name || r.init_time}</span>
+                    <span className="shrink-0">
+                      {r.status}
+                      {r.status === "RUNNING" ? ` ${Math.round(r.progress ?? 0)}%` : ""}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         ) : tab === "new" ? (
           !limits || !draft ? (
             <p className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading limits…
             </p>
           ) : (
-            <div className="flex flex-col gap-3">
-              {view === "2d" ? (
-                <p className="font-mono text-[11px] text-muted-foreground">
-                  Click the map or drag the yellow handle to place the domain.
-                </p>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onShowMap}
-                  className="self-start rounded-lg border border-primary/40 bg-primary/15 px-2.5 py-1 font-mono text-[11px] text-primary"
-                >
-                  Go to the map to place the domain
-                </button>
-              )}
-              <Field label="Name (optional)">
-                <input
-                  className={FIELD}
-                  value={draft.name}
-                  maxLength={80}
-                  placeholder="e.g. Delhi monsoon test"
-                  onChange={(e) => set({ name: e.target.value })}
-                />
-              </Field>
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Centre latitude">
-                  <input
-                    className={FIELD}
-                    type="number"
-                    step="0.01"
-                    value={draft.lat.toFixed(2)}
-                    onChange={(e) => set({ lat: Number(e.target.value) })}
-                  />
-                </Field>
-                <Field label="Centre longitude">
-                  <input
-                    className={FIELD}
-                    type="number"
-                    step="0.01"
-                    value={draft.lon.toFixed(2)}
-                    onChange={(e) => set({ lon: Number(e.target.value) })}
-                  />
-                </Field>
-              </div>
-              <button
-                type="button"
-                onClick={() => set({ lat: pinned.lat, lon: pinned.lon })}
-                className="self-start rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 font-mono text-[10px] text-muted-foreground hover:text-foreground"
-              >
-                Use the pinned location
-              </button>
-              <Field label={`Starts from ${seedName(draft.seed)} cycle (UTC)`}>
-                <select
-                  className={FIELD}
-                  value={draft.cycle}
-                  onChange={(e) => set({ cycle: e.target.value })}
-                >
-                  {recentCycles(limits, new Date(), draft.seed).map((c) => (
-                    <option key={c} value={c}>
-                      {new Date(c).toUTCString().slice(5, 22)}Z
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <div className="grid grid-cols-2 gap-2">
-                <Field label="Length">
-                  <select
-                    className={FIELD}
-                    value={draft.hours}
-                    onChange={(e) => set({ hours: Number(e.target.value) })}
-                  >
-                    {hourChoices(limits).map((h) => (
-                      <option key={h} value={h}>
-                        {h} h
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Grid spacing">
-                  <select
-                    className={FIELD}
-                    value={draft.dxKm}
-                    onChange={(e) => set({ dxKm: Number(e.target.value) })}
-                  >
-                    {dxChoices(limits).map((d) => (
-                      <option key={d} value={d}>
-                        {d} km
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-              <Field label={`Grid points per side: ${draft.points}`}>
-                <input
-                  type="range"
-                  min={limits.points_per_side[0]}
-                  max={maxSide(limits)}
-                  step={5}
-                  value={draft.points}
-                  onChange={(e) => set({ points: Number(e.target.value) })}
-                  className="w-full accent-primary"
-                />
-              </Field>
-              <div className="grid grid-cols-2 gap-2">
-                <SeedSelect
-                  value={draft.seed}
-                  onChange={(v) =>
-                    set({ seed: v, cycle: recentCycles(limits, new Date(), v)[0] ?? draft.cycle })
-                  }
-                />
-                <Field label="Physics">
-                  <select
-                    className={FIELD}
-                    value={draft.physics}
-                    onChange={(e) => set({ physics: e.target.value as WrfDraft["physics"] })}
-                  >
-                    {PHYSICS_CHOICES.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
-              <ProjectionSelect value={draft.projection} onChange={(v) => set({ projection: v })} />
-              <p className="rounded-xl border border-white/15 bg-white/[0.06] p-3 font-mono text-[11px] leading-relaxed">
-                {draft.points} × {draft.points} points at {draft.dxKm} km = {extentKm(draft)} km ×{" "}
-                {extentKm(draft)} km, {draft.hours} h.
-                <br />
-                Estimated run time:{" "}
-                <strong>
-                  {estimateQ.data ? `about ${Math.round(estimateQ.data.minutes)} min` : "…"}
-                </strong>
-                {limits.max_active ? ` · up to ${limits.max_active} runs queue at once` : ""}
-              </p>
-              <button
-                type="button"
-                disabled={!password || submit.isPending}
-                onClick={() => submit.mutate()}
-                className="rounded-xl bg-primary px-3 py-2 font-mono text-xs font-bold text-primary-foreground disabled:opacity-40"
-              >
-                {submit.isPending ? "Submitting…" : "Run WRF"}
-              </button>
-              {!password && (
-                <p className="font-mono text-[10px] text-muted-foreground">
-                  Enter the WRF password below to submit.
-                </p>
-              )}
-            </div>
+            <RunFlow
+              draft={draft}
+              set={set}
+              limits={limits}
+              plan={plan}
+              planLoading={planLoading}
+              planError={planError}
+              pinned={pinned}
+              view={view}
+              onShowMap={onShowMap}
+              activeCount={activeCount}
+              canStart={Boolean(password)}
+              pending={submit.isPending || setDaily.isPending}
+              onStart={() => (draft.mode === "daily" ? setDaily.mutate() : submit.mutate())}
+              onCancel={() => {
+                resetDraft();
+                setTab("daily");
+              }}
+            />
           )
         ) : jobsQ.error ? (
           <p className="rounded-lg bg-red-500/10 p-3 font-mono text-xs text-red-200">
@@ -710,7 +1037,10 @@ export function WrfPanel({
                 job={j}
                 run={runById.get(j.id)}
                 password={password}
+                highlight={j.id === highlight}
                 onOpen={onOpenRun}
+                onAgain={(job, run) => again(job, run, "run")}
+                onMakeDaily={(job, run) => again(job, run, "daily")}
               />
             ))}
           </ul>
