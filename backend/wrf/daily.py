@@ -25,14 +25,18 @@ from database.database import SessionLocal
 from database.models import WrfRuns
 from wrf import settings as cfg
 from wrf import validation
+from wrf.namelist_generator import chain_config
 
 logger = logging.getLogger(__name__)
 
 STATE_PATH = os.path.join(cfg.DATA_DIR, "wrf_daily.json")
 LABEL = "daily"
 NAME_PREFIX = "Daily"
-# A 600 km parent at 6 km with the always-on ~2 km nest over the location.
-DOMAIN = dict(grid_dx_m=6000, e_we=100, e_sn=100, physics_suite="CONUS", seed_model="gfs")
+DOMAIN = dict(physics_suite="CONUS", seed_model="gfs")
+# The grid the daily run is for (owner, 2026-11-17): 2 km over 120 km around the location, with
+# coarser domains added around it (18 -> 6 -> 2 km; namelist_generator.domain_chain).
+DEFAULT_TARGET_DX_M = 2000
+DEFAULT_TARGET_SIZE_KM = 120.0
 CYCLE_HOUR = 0               # the daily run starts from this GFS cycle
 PUBLISHED_AFTER_H = 4.5      # hours after the cycle time when its first 24-48 h are on NOMADS
 
@@ -58,7 +62,8 @@ def load_location() -> Optional[Dict[str, Any]]:
 
 
 def save_location(lat: float, lon: float, hours: Optional[int] = None, projection: Optional[str] = None,
-                  seed_model: Optional[str] = None, name_prefix: Optional[str] = None) -> Dict[str, Any]:
+                  seed_model: Optional[str] = None, name_prefix: Optional[str] = None,
+                  target_dx_m: Optional[int] = None, target_size_km: Optional[float] = None) -> Dict[str, Any]:
     """Store the standing location. Options that are not given are left out, so they follow the
     defaults (daily_hours(), auto projection, gfs) and older files without them keep working."""
     state: Dict[str, Any] = {
@@ -74,6 +79,10 @@ def save_location(lat: float, lon: float, hours: Optional[int] = None, projectio
         state["seed_model"] = seed_model.lower()
     if name_prefix:
         state["name_prefix"] = name_prefix.strip()[:40]
+    if target_dx_m:
+        state["target_dx_m"] = int(target_dx_m)
+    if target_size_km:
+        state["target_size_km"] = float(target_size_km)
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(STATE_PATH), prefix=".wrf_daily.")
     with os.fdopen(fd, "w") as f:
@@ -95,7 +104,14 @@ def with_defaults(location: Dict[str, Any], s: Optional[cfg.WrfSettings] = None)
         "projection": location.get("projection") or "auto",
         "seed_model": location.get("seed_model") or "gfs",
         "name_prefix": location.get("name_prefix") or NAME_PREFIX,
+        "target_dx_m": _target(location)[0],
+        "target_size_km": _target(location)[1],
     }
+
+
+def _target(location: Dict[str, Any]) -> tuple:
+    return (int(location.get("target_dx_m") or DEFAULT_TARGET_DX_M),
+            float(location.get("target_size_km") or DEFAULT_TARGET_SIZE_KM))
 
 
 def format_lat_lon(lat: float, lon: float) -> str:
@@ -134,7 +150,7 @@ def build_config(location: Dict[str, Any], cycle: dt.datetime, hours: Optional[i
         "end_time": cycle + dt.timedelta(hours=hours),
         "label": LABEL,
         "name": run_name(location, cycle),
-        "nest": True,
+        **chain_config(*_target(location)),
     }
 
 
@@ -152,6 +168,9 @@ def _same_place(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
             and abs(float(a.get("center_lon", 1e9)) - float(b["center_lon"])) < 1e-4
             and (a.get("projection") or "auto") == (b.get("projection") or "auto")
             and (a.get("seed_model") or "gfs") == (b.get("seed_model") or "gfs")
+            # Runs from before target spacings (6 km + nest) count as different: switching queues one.
+            and a.get("target_dx_m") is not None
+            and (int(a["target_dx_m"]), float(a.get("target_size_km") or DEFAULT_TARGET_SIZE_KM)) == _target(b)
             and (run_hours is None or run_hours == effective_hours(b)))
 
 
@@ -160,10 +179,12 @@ def _daily_runs(db) -> list:
 
 
 def validate_location(lat: float, lon: float, hours: Optional[int] = None, projection: Optional[str] = None,
-                      seed_model: Optional[str] = None) -> list:
+                      seed_model: Optional[str] = None, target_dx_m: Optional[int] = None,
+                      target_size_km: Optional[float] = None) -> list:
     """Problems with running the daily domain at this place with these options (empty when fine)."""
     s = cfg.load()
-    loc = {"center_lat": lat, "center_lon": lon, "hours": hours, "projection": projection, "seed_model": seed_model}
+    loc = {"center_lat": lat, "center_lon": lon, "hours": hours, "projection": projection, "seed_model": seed_model,
+           "target_dx_m": target_dx_m, "target_size_km": target_size_km}
     probe = build_config(loc, latest_cycle(seed=seed_model or "gfs"), effective_hours(loc, s))
     return validation.validate(probe, s)
 

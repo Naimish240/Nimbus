@@ -93,6 +93,11 @@ export interface WrfLimits {
   max_age_days: number;
   /** How far back each seed's cycles are available (GFS 9 days, IFS 3). */
   max_age_days_by_seed?: Partial<Record<WrfSeed, number>>;
+  /** Target grid spacings (m) the owner can pick; coarser domains are added around by the server. */
+  target_dx_m?: number[];
+  /** Smallest and largest target area side, km. */
+  target_size_km?: [number, number];
+  default_target?: { dx_m: number; size_km: number };
 }
 
 export type WrfProjection = "auto" | "lambert" | "mercator" | "polar";
@@ -117,9 +122,13 @@ export interface WrfJob {
   duration_h: number;
   center_lat: number | null;
   center_lon: number | null;
+  /** The OUTERMOST domain's spacing. */
   grid_dx_m: number | null;
   e_we: number | null;
   e_sn: number | null;
+  /** The grid the owner asked for (newer runs, when the server reports it). */
+  target_dx_m?: number | null;
+  target_size_km?: number | null;
   created: string | null;
   started: string | null;
   finished: string | null;
@@ -129,8 +138,32 @@ export interface WrfJob {
 export interface WrfRun extends WrfJob {
   valid_times: string[];
   bbox: [number, number, number, number];
-  /** The ~2 km nest over the run's centre, when the run has one. */
+  /** The first nested domain, when the run has one (older clients; see `levels`). */
   nest?: { bbox: [number, number, number, number]; dx_m?: number };
+  /** Every domain, outermost (d01) first. */
+  levels?: WrfLevel[];
+}
+
+export interface WrfLevel {
+  domain: "d01" | "d02" | "d03";
+  bbox: [number, number, number, number];
+  dx_m?: number | null;
+}
+
+/** GET /wrf/plan: what a run would be before it is submitted. Domains are outermost first. */
+export interface WrfPlanDomain {
+  level: number;
+  dx_m: number;
+  points: number;
+  size_km: number;
+  ratio: number;
+  cumulus: boolean;
+}
+export interface WrfPlan {
+  domains: WrfPlanDomain[];
+  estimated_minutes: number;
+  errors: string[];
+  projection_used: Exclude<WrfProjection, "auto">;
 }
 
 export interface WrfSubmit {
@@ -141,9 +174,9 @@ export interface WrfSubmit {
   physics_suite: string;
   center_lat: number;
   center_lon: number;
-  grid_dx_m: number;
-  e_we: number;
-  e_sn: number;
+  /** The grid the owner wants; the server adds coarser domains around it. */
+  target_dx_m: number;
+  target_size_km: number;
   start_time: string;
   end_time: string;
 }
@@ -184,6 +217,8 @@ export interface WrfDailyLocation {
   projection?: WrfProjection;
   seed_model?: WrfSeed;
   name_prefix?: string | null;
+  target_dx_m?: number;
+  target_size_km?: number;
 }
 
 export interface WrfDaily {
@@ -195,7 +230,7 @@ export interface WrfDaily {
 
 /** Where one hour of the point forecast came from: the daily WRF run's 2 km nest (d02) or 6 km
  *  parent (d01), or GFS 0.25 deg. */
-export type PointSource = "d02" | "d01" | "gfs" | "ifs";
+export type PointSource = "d03" | "d02" | "d01" | "gfs" | "ifs";
 
 export interface PointHour {
   time: string;

@@ -50,12 +50,37 @@ interface RunLike {
   init_time?: string;
   grid_dx_m?: number | null;
   nest?: { bbox: Bbox; dx_m?: number };
+  /** Every domain, outermost (d01) first. */
+  levels?: { domain: string; bbox: Bbox; dx_m?: number | null }[];
 }
 
-/** Grid spacing (m) a run gives at a place: its nest where that covers the place, else its parent. */
+/** The finest domain of a run that covers a place: its name and grid spacing (m). Runs without
+ *  `levels` (older servers) are treated as parent plus the first nest. */
+export function finestLevelAt(
+  r: RunLike,
+  pin: { lon: number; lat: number },
+): { domain: string; dx_m: number } {
+  const parentDx = r.grid_dx_m ?? 6000;
+  const levels = r.levels?.length
+    ? r.levels
+    : [
+        { domain: "d01", bbox: r.bbox ?? ([-180, -90, 180, 90] as Bbox), dx_m: parentDx },
+        ...(r.nest
+          ? [{ domain: "d02", bbox: r.nest.bbox, dx_m: r.nest.dx_m ?? parentDx / 3 }]
+          : []),
+      ];
+  let best = { domain: "d01", dx_m: parentDx };
+  for (const l of levels) {
+    if (!insideBbox(l.bbox, pin)) continue;
+    const dx = l.dx_m ?? parentDx;
+    if (dx <= best.dx_m) best = { domain: l.domain, dx_m: dx };
+  }
+  return best;
+}
+
+/** Grid spacing (m) a run gives at a place: its finest level that covers the place. */
 export function runDxAt(r: RunLike, pin: { lon: number; lat: number }): number {
-  if (r.nest && insideBbox(r.nest.bbox, pin)) return r.nest.dx_m ?? (r.grid_dx_m ?? 6000) / 3;
-  return r.grid_dx_m ?? 6000;
+  return finestLevelAt(r, pin).dx_m;
 }
 
 const initMs = (r: RunLike) => {

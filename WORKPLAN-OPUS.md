@@ -201,3 +201,9 @@ renderer is inactive.
 ## O14: IFS 3D volumes (owner, 2026-11-17)
 - [ ] /volume/ifs from IFS open data: 13 pressure levels; clouds diagnosed from RH (no cloud
       water in open data), labelled as estimated.
+
+## O15: target-spacing domain chains (owner, 2026-11-17)
+- [x] Rule/table (TARGET_DX_CHOICES_M, x3 until >= 9 km, max 3 domains, 1.5 km finest), N-domain
+      namelists, GET /wrf/plan, submit/daily target fields, daily switched to 2 km/120 km.
+- [x] Post-processing, /wrf/runs "levels", /volume d03, check_wrfout d03.
+- [ ] Real 3-level run (18/6/2 km, Delhi).

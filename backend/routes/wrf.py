@@ -14,6 +14,7 @@ from utils.security import require_wrf_auth
 from wrf import orchestrator
 from wrf import settings as wrf_settings
 from wrf import validation
+from wrf.namelist_generator import TARGET_DX_CHOICES_M, chain_config, resolve_projection
 from wrf.orchestrator import cancel_job, submit_job
 
 router = APIRouter(prefix="/wrf", tags=["wrf"])
@@ -33,6 +34,10 @@ class WRFSubmitRequest(BaseModel):
     end_time: dt.datetime
     projection: str = "auto"  # auto | lambert | mercator | polar
     name: Optional[str] = Field(default=None, max_length=80)
+    # The grid the owner wants (namelist_generator.TARGET_DX_CHOICES_M) and its width; coarser
+    # domains are added around it automatically. When given, grid_dx_m/e_we/e_sn are ignored.
+    target_dx_m: Optional[int] = None
+    target_size_km: Optional[float] = Field(default=None, ge=30, le=1500)
 
     @field_validator("name")
     @classmethod
@@ -80,6 +85,9 @@ def run_to_dict(run: WrfRuns) -> Dict[str, Any]:
         "grid_dx_m": cfg.get("grid_dx_m"),
         "e_we": cfg.get("e_we"),
         "e_sn": cfg.get("e_sn"),
+        # Target-spacing runs: the grid the owner asked for (grid_dx_m above is the outermost level).
+        "target_dx_m": cfg.get("target_dx_m"),
+        "target_size_km": cfg.get("target_size_km"),
         "created": _iso(run.created_ts),
         "started": _iso(run.started_at),
         "finished": _iso(run.finished_at),
@@ -100,7 +108,34 @@ async def get_limits():
         "cycle_hours": [0, 6, 12, 18],
         "max_age_days": validation.NOMADS_KEEPS_DAYS,
         "max_age_days_by_seed": validation.SEED_KEEPS_DAYS,
+        # Target-spacing runs: the grids the owner can ask for (coarser domains are added around).
+        "target_dx_m": TARGET_DX_CHOICES_M,
+        "target_size_km": [30, 1500],
+        "default_target": {"dx_m": 2000, "size_km": 120},
     }
+
+
+@router.get("/plan")
+async def plan_run(target_dx_m: int, target_size_km: float = 120, hours: int = 24,
+                   center_lat: float = 28.61, center_lon: float = 77.21, projection: str = "auto",
+                   seed_model: str = "gfs", start_time: Optional[dt.datetime] = None):
+    """What a run would be, before it is submitted: its domains (outermost first: spacing, points,
+    width, whether cumulus is on), the time estimate and any problems. The app shows exactly this,
+    so the form, the map preview and the run agree."""
+    s = wrf_settings.load()
+    now = dt.datetime.now(dt.timezone.utc)
+    if start_time is None:  # the newest cycle that is surely out: only geometry matters here
+        start_time = now.replace(minute=0, second=0, microsecond=0, hour=(now.hour // 6) * 6) - dt.timedelta(hours=6)
+    elif start_time.tzinfo is None:
+        start_time = start_time.replace(tzinfo=dt.timezone.utc)
+    config = {"center_lat": center_lat, "center_lon": center_lon, "projection": projection.lower(),
+              "seed_model": seed_model.lower(), "physics_suite": "CONUS", "start_time": start_time,
+              "end_time": start_time + dt.timedelta(hours=hours),
+              **chain_config(target_dx_m, target_size_km)}
+    out = validation.plan(config)
+    out["errors"] = [e for e in validation.validate(config, s, now) if "start_time" not in e]
+    out["projection_used"] = resolve_projection(center_lat, projection)
+    return out
 
 
 @router.get("/estimate")
@@ -130,6 +165,8 @@ async def submit_wrf_run(request: WRFSubmitRequest, db: Session = Depends(get_db
         "projection": request.projection.lower(),
         "name": request.name,
     }
+    if request.target_dx_m:
+        config.update(chain_config(request.target_dx_m, request.target_size_km or 120))
     errors = validation.validate(config, s)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
@@ -150,8 +187,7 @@ async def submit_wrf_run(request: WRFSubmitRequest, db: Session = Depends(get_db
         "status": "success",
         "message": "WRF run queued successfully.",
         "job_id": job_id,
-        "estimated_minutes": validation.estimate_minutes(
-            request.grid_dx_m, request.e_we, request.e_sn, config["duration_h"]),
+        "estimated_minutes": validation.plan(config)["estimated_minutes"],
     }
 
 
@@ -163,6 +199,8 @@ class DailyLocation(BaseModel):
     projection: Optional[str] = None  # auto | lambert | mercator | polar
     seed_model: Optional[str] = None  # gfs
     name_prefix: Optional[str] = Field(default=None, max_length=40)
+    target_dx_m: Optional[int] = None          # default 2000 (18 -> 6 -> 2 km)
+    target_size_km: Optional[float] = Field(default=None, ge=30, le=1500)  # default 120
 
 
 @router.get("/daily")
@@ -179,11 +217,12 @@ async def set_daily_location(req: DailyLocation):
     until a new location is sent; a run for today's cycle is queued straight away."""
     from wrf import daily
 
-    errors = daily.validate_location(req.center_lat, req.center_lon, req.hours, req.projection, req.seed_model)
+    errors = daily.validate_location(req.center_lat, req.center_lon, req.hours, req.projection, req.seed_model,
+                                     req.target_dx_m, req.target_size_km)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
     state = daily.save_location(req.center_lat, req.center_lon, req.hours, req.projection,
-                                req.seed_model, req.name_prefix)
+                                req.seed_model, req.name_prefix, req.target_dx_m, req.target_size_km)
     job_id = daily.ensure_daily_run()
     return {"location": daily.with_defaults(state), "job_id": job_id}
 
@@ -239,7 +278,7 @@ _VOL_NAME = re.compile(r"^(\d{8}T\d{4})Z\.nvol\.gz$")
 
 
 def volume_files(job_id: str, domain: str = "d01") -> List[str]:
-    """Post-processed volumes of a run's domain (d01 parent, d02 nest), oldest valid time first."""
+    """Post-processed volumes of a run's domain (d01 outermost, d02, d03), oldest valid time first."""
     d = wrf_settings.volume_dir(job_id)
     if domain != "d01":
         d = os.path.join(d, domain)
@@ -278,10 +317,16 @@ async def list_completed_runs(db: Session = Depends(get_db)):
             "valid_times": [_iso(volume_time(f)) for f in files],
             "bbox": header["grid"]["bbox"],
         })
-        nest = volume_files(run.id, "d02")
-        if nest:
-            nest_header, _ = vf.read(nest[0])
-            d["nest"] = {"bbox": nest_header["grid"]["bbox"],
-                         "dx_m": nest_header["grid"]["projection"].get("dx_m")}
+        # Every domain, outermost first ("levels"); "nest" (the first nested one) kept for older clients.
+        levels = [{"domain": "d01", "bbox": header["grid"]["bbox"],
+                   "dx_m": header["grid"]["projection"].get("dx_m")}]
+        for dom in ("d02", "d03"):
+            files_n = volume_files(run.id, dom)
+            if files_n:
+                h, _ = vf.read(files_n[0])
+                levels.append({"domain": dom, "bbox": h["grid"]["bbox"], "dx_m": h["grid"]["projection"].get("dx_m")})
+        d["levels"] = levels
+        if len(levels) > 1:
+            d["nest"] = {"bbox": levels[1]["bbox"], "dx_m": levels[1]["dx_m"]}
         out.append(d)
     return out

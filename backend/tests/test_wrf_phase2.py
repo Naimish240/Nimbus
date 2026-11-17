@@ -322,7 +322,7 @@ def test_old_location_file_without_options_still_works(env):
         {"center_lat": 28.61, "center_lon": 77.21, "set_at": "2026-11-01T00:00:00Z"}))
     loc = daily.load_location()
     assert daily.with_defaults(loc) == {**loc, "hours": 24, "projection": "auto", "seed_model": "gfs",
-                                        "name_prefix": "Daily"}
+                                        "name_prefix": "Daily", "target_dx_m": 2000, "target_size_km": 120.0}
     assert daily.ensure_daily_run(now_after_cycle()) is not None
 
 

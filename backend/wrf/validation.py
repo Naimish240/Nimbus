@@ -6,7 +6,8 @@ import datetime as dt
 import math
 from typing import Any, Dict, List
 
-from wrf.namelist_generator import PHYSICS_PRESETS, PROJECTIONS, nest_layout
+from wrf.namelist_generator import (CU_OFF_BELOW_DX_M, PHYSICS_PRESETS, PROJECTIONS, TARGET_DX_CHOICES_M,
+                                    domains_for, nest_layout)
 from wrf.settings import WrfSettings
 
 MIN_DX_M, MAX_DX_M = 3000, 27000
@@ -51,6 +52,26 @@ def estimate_minutes(dx_m: int, e_we: int, e_sn: int, hours: int, nest: bool = T
     return round(base_per_hour * scale * hours + 4, 1)  # +4 for table / WPS overhead
 
 
+def estimate_domains(domains: list, hours: int) -> float:
+    """Minutes for a list of domains (namelist_generator.domains_for), scaled like
+    estimate_minutes: points x time steps, relative to the measured 9 km 100 x 100 run."""
+    base_per_hour = 14.5 / 6
+    scale = sum(d["e_we"] * d["e_sn"] / 10_000 * (9000 / d["dx"]) for d in domains)
+    return round(base_per_hour * scale * hours + 4, 1)
+
+
+def plan(config: Dict[str, Any]) -> Dict[str, Any]:
+    """What a run will be, for the app to show before it is submitted: the domains (outermost
+    first) with spacing, size and points, where convection is resolved, and the estimate."""
+    doms = domains_for(config)
+    hours = int((config["end_time"] - config["start_time"]).total_seconds() // 3600) if config.get("end_time") else 24
+    return {
+        "domains": [{"level": k + 1, "dx_m": d["dx"], "points": d["e_we"], "size_km": d["size_km"],
+                     "ratio": d["ratio"], "cumulus": d["dx"] >= CU_OFF_BELOW_DX_M} for k, d in enumerate(doms)],
+        "estimated_minutes": estimate_domains(doms, hours),
+    }
+
+
 def validate(config: Dict[str, Any], s: WrfSettings, now: dt.datetime | None = None) -> List[str]:
     """A list of problems with a run request; empty if it is acceptable."""
     now = now or dt.datetime.now(dt.timezone.utc)
@@ -91,7 +112,14 @@ def validate(config: Dict[str, Any], s: WrfSettings, now: dt.datetime | None = N
             errors.append(f"{name} must be between {MIN_POINTS_SIDE} and {MAX_POINTS_SIDE}")
     if we * sn > s.max_points:
         errors.append(f"e_we x e_sn is limited to {s.max_points} points")
-    if config.get("nest", True) and MIN_DX_M <= dx <= MAX_DX_M:
+    if config.get("target_dx_m"):
+        if int(config["target_dx_m"]) not in TARGET_DX_CHOICES_M:
+            km = ", ".join(f"{v / 1000:g}" for v in TARGET_DX_CHOICES_M)
+            errors.append(f"target spacing must be one of {km} km")
+        size = float(config.get("target_size_km") or 0)
+        if not 30 <= size <= 1500:
+            errors.append("target area must be 30 to 1500 km across")
+    elif config.get("nest", True) and MIN_DX_M <= dx <= MAX_DX_M:
         try:
             nest_layout(dx, we, sn)
         except ValueError:

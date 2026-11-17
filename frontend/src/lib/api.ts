@@ -4,6 +4,7 @@ import { decodeVolumeGzip, type Volume } from "@/lib/volume";
 import type {
   WrfJob,
   WrfLimits,
+  WrfPlan,
   WrfRun,
   WrfSubmit,
   ForecastModel,
@@ -141,17 +142,39 @@ export const wrfLimitsQuery = () =>
     retry,
   });
 
-export const wrfEstimateQuery = (dxM: number, eWe: number, eSn: number, hours: number) =>
-  queryOptions({
-    queryKey: ["wrf", "estimate", dxM, eWe, eSn, hours] as const,
-    queryFn: ({ signal }) =>
-      getJson<{ minutes: number }>(
-        `/wrf/estimate?dx_m=${dxM}&e_we=${eWe}&e_sn=${eSn}&hours=${hours}`,
-        signal,
-      ),
-    staleTime: 60 * MINUTE,
+export interface WrfPlanRequest {
+  targetDxM: number;
+  sizeKm: number;
+  hours: number;
+  lat: number;
+  lon: number;
+  projection: WrfProjection;
+  seed: WrfSeed;
+  /** ISO start of the run; omitted for the server's default cycle. */
+  start?: string | undefined;
+}
+
+/** The domains, time estimate and problems of a run before it is submitted. */
+export const wrfPlanQuery = (r: WrfPlanRequest) => {
+  const q = new URLSearchParams({
+    target_dx_m: String(r.targetDxM),
+    target_size_km: String(r.sizeKm),
+    hours: String(r.hours),
+    center_lat: r.lat.toFixed(2),
+    center_lon: r.lon.toFixed(2),
+    projection: r.projection,
+    seed_model: r.seed,
+  });
+  if (r.start) q.set("start_time", r.start);
+  const qs = q.toString();
+  return queryOptions({
+    queryKey: ["wrf", "plan", qs] as const,
+    queryFn: ({ signal }) => getJson<WrfPlan>(`/wrf/plan?${qs}`, signal),
+    staleTime: 5 * MINUTE,
+    placeholderData: keepPreviousData,
     retry,
   });
+};
 
 /** Jobs poll quickly while any is queued or running, slowly otherwise. */
 export const wrfJobsQuery = () =>
@@ -242,6 +265,8 @@ export interface DailyOptions {
   projection?: WrfProjection;
   seed_model?: WrfSeed;
   name_prefix?: string;
+  target_dx_m?: number;
+  target_size_km?: number;
 }
 
 export const setDailyLocation = (
@@ -269,8 +294,12 @@ export const serverStatusQuery = () =>
 export const cancelWrfJob = (password: string, jobId: string) =>
   postWrf<{ status: string }>(`/wrf/jobs/${jobId}/cancel`, password);
 
-/** A completed run's volume at a valid time: the parent domain (d01) or the ~2 km nest (d02). */
-export const wrfVolumeQuery = (runId: string, time: string, domain: "d01" | "d02" = "d01") =>
+/** A completed run's volume at a valid time: one domain: the outermost (d01) or a nest (d02, d03). */
+export const wrfVolumeQuery = (
+  runId: string,
+  time: string,
+  domain: "d01" | "d02" | "d03" = "d01",
+) =>
   queryOptions({
     queryKey: ["volume", "wrf", runId, time, domain] as const,
     queryFn: async ({ signal }): Promise<Volume> => {

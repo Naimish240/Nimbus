@@ -62,8 +62,9 @@ def check(run_output: str, domain: str = 'd01') -> list[str]:
 if __name__ == '__main__':
     out_dir = sys.argv[1] if len(sys.argv) > 1 else '.'
     found = check(out_dir)
-    if glob.glob(os.path.join(out_dir, 'wrfout_d02_*')):  # the nest
-        found += check(out_dir, 'd02')
+    for dom in ('d02', 'd03'):  # nested domains
+        if glob.glob(os.path.join(out_dir, f'wrfout_{dom}_*')):
+            found += check(out_dir, dom)
     for p in found:
         print('FAIL', p)
     print('OK' if not found else f'{len(found)} problem(s)')

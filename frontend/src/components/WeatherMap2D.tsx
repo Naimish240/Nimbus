@@ -5,8 +5,13 @@ import "leaflet/dist/leaflet.css";
 
 export type LatLon = { lat: number; lon: number };
 
-/** A WRF domain being planned: centre and size. Drawn as a box with a draggable centre. */
-export type DomainBox = { lat: number; lon: number; widthKm: number; heightKm: number };
+/** A WRF run being planned: its centre and every level (outermost first), all centred on it.
+ *  Drawn as nested boxes with a label each and one draggable centre handle. */
+export type DomainBox = {
+  lat: number;
+  lon: number;
+  levels: { sizeKm: number; label: string }[];
+};
 
 /** A completed WRF run's area (and its nest) drawn as thin outlines with a small name label. */
 export type RunOutline = {
@@ -47,7 +52,7 @@ export default function WeatherMap2D({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Leaflet.Map | null>(null);
   const markerRef = useRef<Leaflet.Marker | null>(null);
-  const rectRef = useRef<Leaflet.Rectangle | null>(null);
+  const rectsRef = useRef<Leaflet.Layer[]>([]);
   const handleRef = useRef<Leaflet.Marker | null>(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
@@ -116,32 +121,66 @@ export default function WeatherMap2D({
     }
   }, [center.lat, center.lon]);
 
-  // The WRF domain box and its drag handle.
+  // The WRF levels (nested boxes with labels) and their drag handle.
+  const domainKey = domain ? domain.levels.map((l) => `${l.sizeKm}|${l.label}`).join(";") : "";
   useEffect(() => {
     import("leaflet").then((mod) => {
       const L = ("default" in mod ? mod.default : mod) as typeof Leaflet;
       const map = mapRef.current;
       if (!map) return;
-      rectRef.current?.remove();
+      rectsRef.current.forEach((l) => l.remove());
       handleRef.current?.remove();
-      rectRef.current = handleRef.current = null;
+      rectsRef.current = [];
+      handleRef.current = null;
       if (!domain) return;
 
-      const bounds = (lat: number, lon: number): Leaflet.LatLngBoundsExpression => {
-        const dLat = domain.heightKm / 2 / 110.574;
-        const dLon = domain.widthKm / 2 / (111.32 * Math.cos((lat * Math.PI) / 180));
-        return [
-          [lat - dLat, lon - dLon],
-          [lat + dLat, lon + dLon],
-        ];
-      };
-      const rect = L.rectangle(bounds(domain.lat, domain.lon), {
-        color: "#fbbf24",
-        weight: 2,
-        fillColor: "#fbbf24",
-        fillOpacity: 0.1,
-        interactive: false,
-      }).addTo(map);
+      const half = (sizeKm: number, lat: number) => ({
+        dLat: sizeKm / 2 / 110.574,
+        dLon: sizeKm / 2 / (111.32 * Math.cos((lat * Math.PI) / 180)),
+      });
+      const last = domain.levels.length - 1;
+      const rects: Leaflet.Rectangle[] = [];
+      const labels: Leaflet.Marker[] = [];
+      const place = (lat: number, lon: number) =>
+        domain.levels.forEach((lv, i) => {
+          const { dLat, dLon } = half(lv.sizeKm, lat);
+          rects[i]?.setBounds([
+            [lat - dLat, lon - dLon],
+            [lat + dLat, lon + dLon],
+          ]);
+          labels[i]?.setLatLng([lat + dLat, lon]);
+        });
+      domain.levels.forEach((lv, i) => {
+        const yours = i === last;
+        // Outer levels: thin and solid; inner: dashed; the owner's own level: strong, filled.
+        const rect = L.rectangle(
+          [
+            [domain.lat, domain.lon],
+            [domain.lat, domain.lon],
+          ],
+          {
+            color: "#fbbf24",
+            weight: yours ? 2.5 : 1.5,
+            opacity: yours ? 1 : 0.55 + (0.3 * i) / Math.max(1, last),
+            dashArray: i === 0 && last > 0 ? undefined : yours ? undefined : "6 4",
+            fillColor: "#fbbf24",
+            fillOpacity: yours ? 0.12 : 0,
+            interactive: false,
+          },
+        ).addTo(map);
+        const tag = L.marker([domain.lat, domain.lon], {
+          interactive: false,
+          keyboard: false,
+          icon: L.divIcon({
+            html: `<div style="transform:translate(-50%,-100%);white-space:nowrap;padding:1px 5px;border-radius:6px;background:rgba(15,23,42,.8);color:#fde68a;font:600 10px ui-monospace,monospace;border:1px solid rgba(251,191,36,.5)">${lv.label}</div>`,
+            className: "wrf-domain-label",
+            iconSize: [0, 0],
+          }),
+        }).addTo(map);
+        rects.push(rect);
+        labels.push(tag);
+      });
+      place(domain.lat, domain.lon);
       const handle = L.marker([domain.lat, domain.lon], {
         draggable: true,
         icon: L.divIcon({
@@ -152,16 +191,16 @@ export default function WeatherMap2D({
       }).addTo(map);
       handle.on("drag", () => {
         const p = handle.getLatLng();
-        rect.setBounds(bounds(p.lat, p.lng) as Leaflet.LatLngBoundsLiteral);
+        place(p.lat, p.lng);
       });
       handle.on("dragend", () => {
         const p = handle.getLatLng();
         domainRef.current.move?.({ lat: p.lat, lon: p.lng });
       });
-      rectRef.current = rect;
+      rectsRef.current = [...rects, ...labels];
       handleRef.current = handle;
     });
-  }, [domain?.lat, domain?.lon, domain?.widthKm, domain?.heightKm, Boolean(domain)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [domain?.lat, domain?.lon, domainKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Outlines of completed runs: thin and subtle; the nest is dashed. Never intercept clicks.
   const runsKey = (runs ?? [])
