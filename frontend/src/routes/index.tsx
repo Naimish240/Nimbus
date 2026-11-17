@@ -149,7 +149,18 @@ function AtmosphericFinder() {
   }, []);
   const runs = useMemo(() => validRuns(runsQ.data ?? [], nowMs), [runsQ.data, nowMs]);
   const runOutlines = useMemo(
-    () => runs.map((r) => ({ id: r.id, name: runName(r), bbox: r.bbox, nest: r.nest?.bbox })),
+    () =>
+      runs.map((r) => ({
+        id: r.id,
+        name: runName(r),
+        bbox: r.bbox,
+        // Every inner level (older servers only report the first one, as `nest`).
+        inner: r.levels?.length
+          ? r.levels.slice(1).map((l) => l.bbox)
+          : r.nest
+            ? [r.nest.bbox]
+            : [],
+      })),
     [runs],
   );
   const onWrf = isWrf(forecastModel);

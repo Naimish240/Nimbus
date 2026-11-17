@@ -13,14 +13,39 @@ export type DomainBox = {
   levels: { sizeKm: number; label: string }[];
 };
 
-/** A completed WRF run's area (and its nest) drawn as thin outlines with a small name label. */
+/** A completed WRF run's area and inner levels drawn as bold outlines with a name label. */
 export type RunOutline = {
   id: string;
   name: string;
   /** [west, south, east, north] */
   bbox: [number, number, number, number];
-  nest?: [number, number, number, number] | undefined;
+  /** Inner levels' areas, outermost first (e.g. the 6 km and 2 km domains of an 18/6/2 km run). */
+  inner?: [number, number, number, number][] | undefined;
 };
+
+const RUN_LINE = "#0ea5e9"; // sky-500
+const RUN_CASING = "#0f172a"; // slate-900
+const RUN_LABEL_STYLE = [
+  "display:inline-block",
+  "white-space:nowrap",
+  "max-width:60vw",
+  "overflow:hidden",
+  "text-overflow:ellipsis",
+  "padding:2px 7px",
+  "border-radius:6px",
+  "border:1.5px solid #38bdf8",
+  "background:rgba(15,23,42,0.88)",
+  "color:#f8fafc",
+  "font:600 12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace",
+  "box-shadow:0 1px 4px rgba(0,0,0,0.45)",
+  "pointer-events:none",
+].join(";");
+
+const escapeHtml = (t: string) =>
+  t.replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
+  );
 
 type Props = {
   center: LatLon;
@@ -202,9 +227,12 @@ export default function WeatherMap2D({
     });
   }, [domain?.lat, domain?.lon, domainKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Outlines of completed runs: thin and subtle; the nest is dashed. Never intercept clicks.
+  // Outlines of completed runs (inner levels dashed) with a name label. Never intercept clicks.
   const runsKey = (runs ?? [])
-    .map((r) => `${r.id}|${r.name}|${r.bbox.join(",")}|${r.nest?.join(",") ?? ""}`)
+    .map(
+      (r) =>
+        `${r.id}|${r.name}|${r.bbox.join(",")}|${(r.inner ?? []).map((b) => b.join(",")).join("/")}`,
+    )
     .join(";");
   useEffect(() => {
     let layer: Leaflet.LayerGroup | null = null;
@@ -219,29 +247,39 @@ export default function WeatherMap2D({
           [b[1], b[0]],
           [b[3], b[2]],
         ];
-        const rect = L.rectangle(box(r.bbox), {
-          color: "#7dd3fc",
-          weight: 1,
-          opacity: 0.7,
-          fill: false,
-          interactive: false,
-        }).addTo(layer);
-        rect.bindTooltip(r.name, {
-          permanent: true,
-          direction: "bottom",
-          className:
-            "!pointer-events-none !border-0 !bg-transparent !p-0 !font-mono !text-[10px] !text-sky-200/80 !shadow-none before:!hidden",
-        });
-        if (r.nest) {
-          L.rectangle(box(r.nest), {
-            color: "#7dd3fc",
-            weight: 1,
-            opacity: 0.6,
-            dashArray: "4 4",
+        // A dark casing under a bright line: visible on light land, dark sea and in both themes.
+        const outline = (b: [number, number, number, number], dashed: boolean, w: number) => {
+          L.rectangle(box(b), {
+            color: RUN_CASING,
+            weight: w + 3,
+            opacity: 0.55,
             fill: false,
             interactive: false,
-          }).addTo(layer);
-        }
+          }).addTo(layer!);
+          L.rectangle(box(b), {
+            color: RUN_LINE,
+            weight: w,
+            opacity: 1,
+            dashArray: dashed ? "6 5" : undefined,
+            fill: !dashed,
+            fillColor: RUN_LINE,
+            fillOpacity: 0.07,
+            interactive: false,
+          }).addTo(layer!);
+        };
+        outline(r.bbox, false, 2.5);
+        for (const b of r.inner ?? []) outline(b, true, 2);
+        // The name as a solid label pinned inside the area's north-west corner.
+        L.marker([r.bbox[3], r.bbox[0]], {
+          interactive: false,
+          keyboard: false,
+          icon: L.divIcon({
+            className: "",
+            iconSize: undefined,
+            iconAnchor: [-4, -4],
+            html: `<div style="${RUN_LABEL_STYLE}">${escapeHtml(r.name)}</div>`,
+          }),
+        }).addTo(layer);
       }
     });
     return () => {
