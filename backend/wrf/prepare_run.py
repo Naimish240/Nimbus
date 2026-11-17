@@ -35,6 +35,11 @@ def prepare_run_dir(run_dir: str, config: Dict[str, Any], geog_dir: str = DEFAUL
     with open(os.path.join(run_dir, 'namelist.input'), 'w') as f:
         f.write(generate_namelist_input(config))
     shutil.copy(os.path.join(HERE, 'run_wrf.sh'), os.path.join(run_dir, 'run_wrf.sh'))
+    # Vtables the WRF image does not ship (IFS open data); run_wrf.sh prefers a local copy.
+    vt_dir = os.path.join(HERE, 'vtables')
+    if os.path.isdir(vt_dir):
+        for name in os.listdir(vt_dir):
+            shutil.copy(os.path.join(vt_dir, name), os.path.join(run_dir, name))
     # The container user (wrfuser, uid 5000) must be able to write here when we do not
     # run it as the host uid.
     os.chmod(run_dir, 0o777)

@@ -64,7 +64,14 @@ def _container_name(job_id: str) -> str:
     return f"nimbus-wrf-{job_id[:8]}"
 
 
-def _launch(client, job_id: str, s: cfg.WrfSettings):
+SEED_RUN_ENV = {
+    "gfs": {"VTABLE": "Vtable.GFS", "GRIB_GLOB": "gfs.*"},
+    # Shipped in the run directory by prepare_run (wrf/vtables/).
+    "ifs": {"VTABLE": "Vtable.IFS_OPEN", "GRIB_GLOB": "ifs.t*z.f*.grib2"},
+}
+
+
+def _launch(client, job_id: str, s: cfg.WrfSettings, seed: str = "gfs"):
     """Start the container. `/data` is the shared data directory, so every path inside is the
     same as under backend/data."""
     run = f"{cfg.CONTAINER_DATA}/wrf_runs/{job_id}"
@@ -73,7 +80,7 @@ def _launch(client, job_id: str, s: cfg.WrfSettings):
         "INPUT_DIR": f"{run}/input",
         "TABLE_CACHE": f"{cfg.CONTAINER_DATA}/wrf_cache",
         "NPROCS": str(s.nprocs),
-        "VTABLE": "Vtable.GFS",
+        **SEED_RUN_ENV.get(seed, SEED_RUN_ENV["gfs"]),
     }
     # tee keeps a log on the shared volume that the API can read while the job runs.
     command = ["/bin/bash", "-c", f"set -o pipefail; /bin/bash {run}/run_wrf.sh 2>&1 | tee -a {run}/run.log"]
@@ -156,6 +163,7 @@ def submit_job(job_config: Dict[str, Any]) -> str:
             physics_suite=job_config["physics_suite"],
             start_time=job_config["start_time"].isoformat(),
             end_time=job_config["end_time"].isoformat(),
+            name=job_config.get("name"),
             config=_jsonable(job_config),
             status="QUEUED",
             progress=0.0,
@@ -235,6 +243,18 @@ def _log(run_dir: str, msg: str) -> None:
         logger.warning("Could not write to the log of %s", run_dir)
 
 
+def run_header(job_id: str, config: Dict[str, Any]) -> str:
+    """First line of a run's log: what this run is."""
+    from wrf.namelist_generator import resolve_projection
+
+    start, end = config["start_time"], config["end_time"]
+    hours = int((end - start).total_seconds() // 3600)
+    dx = int(config.get("grid_dx_m", 9000)) / 1000
+    proj = resolve_projection(float(config["center_lat"]), config.get("projection", "auto"))
+    return (f"Run {config.get('name') or job_id}: {config.get('seed_model', 'gfs')} {proj} "
+            f"{dx:g} km, {hours} h from {start:%Y-%m-%d %H}z")
+
+
 def _run_job(job_id: str) -> None:
     with _exec_lock:
         _run_job_locked(job_id)
@@ -251,6 +271,7 @@ def _run_job_locked(job_id: str) -> None:
     run_dir = cfg.run_dir(job_id)
     container = None
     try:
+        _log(run_dir, run_header(job_id, config))
         # Terrain data: fetched on first use on a fresh server (see wrf/geog.py).
         from wrf import geog
 
@@ -273,7 +294,7 @@ def _run_job_locked(job_id: str) -> None:
         if _status(job_id) != "RUNNING":
             return
         client = get_docker_client()
-        container = _launch(client, job_id, s)
+        container = _launch(client, job_id, s, str(config.get("seed_model") or "gfs").lower())
         _update(job_id, container_id=container.id, log_path=os.path.join(run_dir, "run.log"))
         _follow_and_finish(job_id, container, config)
     finally:
@@ -329,6 +350,7 @@ def _finish(job_id: str, exit_code: int) -> None:
         tail = "\n".join(prog.tail_text(os.path.join(run_dir, "run.log"), 20_000).splitlines()[-25:])
         _update(job_id, only_if=("RUNNING",), status="FAILED", finished_at=get_utc_now(),
                 error_msg=f"The WRF container exited with code {exit_code}.\n{tail}")
+        _discard_failed_files(job_id)
         return
     try:
         from volume.wrf import list_wrfout, process_run
@@ -341,6 +363,7 @@ def _finish(job_id: str, exit_code: int) -> None:
     except Exception as e:  # noqa: BLE001
         _update(job_id, only_if=("RUNNING",), status="FAILED", finished_at=get_utc_now(),
                 error_msg=f"Post-processing failed: {e}")
+        _discard_failed_files(job_id)
         return
     _update(job_id, only_if=("RUNNING",), status="COMPLETED", progress=100.0, finished_at=get_utc_now(),
             output_path=run_dir, error_msg=None)
@@ -366,6 +389,73 @@ def _cleanup_old_runs(keep: int) -> None:
                 run.status = "EXPIRED"
                 run.output_path = None
         db.commit()
+
+
+def _run_end(run: WrfRuns) -> Optional[dt.datetime]:
+    """When a completed run's forecast ends: its last volume's valid time, else its end_time."""
+    import glob
+    import re
+
+    pat = re.compile(r"^(\d{8}T\d{4})Z\.nvol\.gz$")
+    times = []
+    for f in glob.glob(os.path.join(cfg.volume_dir(run.id), "*.nvol.gz")):
+        m = pat.match(os.path.basename(f))
+        if m:
+            times.append(dt.datetime.strptime(m.group(1), "%Y%m%dT%H%M").replace(tzinfo=dt.timezone.utc))
+    if times:
+        return max(times)
+    try:
+        t = dt.datetime.fromisoformat(str(run.end_time).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def _discard_failed_files(job_id: str) -> None:
+    """Delete a failed/cancelled run's files; run.log (small, explains the failure) is kept."""
+    shutil.rmtree(cfg.volume_dir(job_id), ignore_errors=True)
+    run_dir = cfg.run_dir(job_id)
+    if not os.path.isdir(run_dir):
+        return
+    for name in os.listdir(run_dir):
+        if name != "run.log":
+            path = os.path.join(run_dir, name)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+
+def expire_runs(now: Optional[dt.datetime] = None) -> int:
+    """Delete the outputs of runs that are no longer useful; returns how many runs were touched.
+
+    - COMPLETED and past its end (last valid time < now): run dir and volumes deleted, EXPIRED.
+    - FAILED / CANCELLED: files deleted (the row stays, with its error message).
+    QUEUED and RUNNING runs are never touched."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    touched = 0
+    with SessionLocal() as db:
+        for run in db.query(WrfRuns).filter(WrfRuns.status.in_(("COMPLETED", "FAILED", "CANCELLED"))).all():
+            if run.status == "COMPLETED":
+                end = _run_end(run)
+                if end is None or end >= now:
+                    continue
+                for path in (cfg.run_dir(run.id), cfg.volume_dir(run.id)):
+                    shutil.rmtree(path, ignore_errors=True)
+                run.status = "EXPIRED"
+                run.output_path = None
+                touched += 1
+            else:
+                if os.path.isdir(cfg.volume_dir(run.id)) or any(
+                        n != "run.log" for n in (os.listdir(cfg.run_dir(run.id))
+                                                 if os.path.isdir(cfg.run_dir(run.id)) else [])):
+                    _discard_failed_files(run.id)
+                    touched += 1
+        db.commit()
+    return touched
 
 
 def recover_jobs() -> None:

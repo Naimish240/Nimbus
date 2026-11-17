@@ -25,6 +25,9 @@ set -eo pipefail
 # shellcheck disable=SC1091
 source /etc/bashrc
 set -u
+# ungrib and metgrid keep whole fields on the stack too (not only wrf.exe): the default 8 MB is
+# too small for large GRIB input, and ungrib then segfaults.
+ulimit -s unlimited
 
 RUN_DIR=${RUN_DIR:-/wrf_run}
 INPUT_DIR=${INPUT_DIR:-/input}
@@ -67,7 +70,12 @@ rm -f GRIBFILE.* FILE:* met_em.* geo_em.* ./*.log
 cp "$RUN_DIR/namelist.wps" namelist.wps
 ln -sfn "$WPS_DIR/geogrid" geogrid      # GEOGRID.TBL
 ln -sfn "$WPS_DIR/metgrid" metgrid      # METGRID.TBL
-ln -sf "$WPS_DIR/ungrib/Variable_Tables/$VTABLE" Vtable
+# A Vtable shipped with the run (e.g. Vtable.IFS_OPEN) wins over the image's own.
+if [ -f "$RUN_DIR/$VTABLE" ]; then
+    ln -sf "$RUN_DIR/$VTABLE" Vtable
+else
+    ln -sf "$WPS_DIR/ungrib/Variable_Tables/$VTABLE" Vtable
+fi
 
 stage_start geogrid
 "$WPS_DIR/geogrid.exe" > geogrid.out 2>&1 || true
@@ -78,6 +86,14 @@ stage_start ungrib
 "$WPS_DIR/link_grib.csh" "$INPUT_DIR"/$GRIB_GLOB
 "$WPS_DIR/ungrib.exe" > ungrib.out 2>&1 || true
 expect_log ungrib.out "Successful completion of ungrib" ungrib
+# ungrib "succeeds" with empty output when it cannot decode the GRIB packing.
+for f in FILE:*; do
+    if [ ! -s "$f" ]; then
+        echo "ungrib wrote an empty $f: the input GRIB could not be decoded" >&2
+        tail -20 ungrib.out >&2
+        exit 1
+    fi
+done
 stage_done ungrib
 
 stage_start metgrid

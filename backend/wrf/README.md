@@ -123,6 +123,30 @@ GFS interpolated from the four nearest 0.25° points (`routes/point.py`). GFS po
 per-hour float16 "point cubes" (`utils/point_cube.py`, ~16 MB each), built when an hour is
 downloaded, so a series is ~50 small reads instead of 49 GRIB scans.
 
+## Run options: seed, projection, length, name
+
+- **Seed** (`seed_model`): `gfs` (NOMADS, 0.25°, 34 levels, ~9 days online, cycle out ~4 h after
+  its time) or `ifs` (ECMWF open data, 0.25°, 13 pressure levels, ~3 days online, out ~7-8 h after).
+  IFS input (`scripts/download_ifs_wrf.py`) is fetched field by field with HTTP ranges from
+  ECMWF's `.index`, cut to the domain, repacked from CCSDS to simple packing (this ungrib cannot
+  read CCSDS: it "succeeds" with empty output), and its soil layers ("soil level 1..4") rewritten as
+  depth layers 0-7/7-28/28-100/100-289 cm. ungrib reads it with `wrf/vtables/Vtable.IFS_OPEN`,
+  copied into each run directory. Checked with a real run (Delhi, 2026-11-16 00z, 6 h).
+- **Projection**: `auto` (Mercator within 15° of the equator, Lambert to 70°, polar beyond),
+  `lambert`, `mercator` (refused beyond 60°), `polar` (refused within 30° of the equator).
+- **Length**: 3-hour steps up to `WRF_MAX_HOURS`.
+- **Name**: up to 80 characters, shown in the app and the run log's first line.
+- **Inputs before WRF**: every hour is downloaded and verified first (see `.env.example`,
+  `WRF_INPUT_*`); waiting and each file are written to the run log.
+- `run_wrf.sh` raises the stack limit before ungrib: ungrib keeps whole fields on the stack.
+
+## Runs that are no longer useful
+
+Every 15 min (and at startup) `orchestrator.expire_runs` deletes the files of completed runs whose
+last valid time has passed (status `EXPIRED`) and of failed or cancelled runs (their `run.log`
+is kept). `GET /wrf/runs` lists only runs that still cover the future. `GET /status` reports the GFS
+listener, IFS, terrain data and the WRF queue.
+
 ## Deploying: Docker access and what to expose
 
 The backend starts WRF containers through the Docker API. `backend/docker-compose.yml` does not mount

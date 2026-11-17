@@ -14,6 +14,7 @@ import routes.forecasts as forecasts
 import routes.wrf as wrf
 import routes.volume as volume_routes
 import routes.point as point_routes
+import routes.status as status_routes
 
 # Initialize logging before anything else
 setup_logging()
@@ -55,6 +56,7 @@ app.include_router(point_routes.router)  # /forecasts/point, before the /forecas
 app.include_router(forecasts.router)
 app.include_router(wrf.router)
 app.include_router(volume_routes.router)
+app.include_router(status_routes.router)
 
 from utils.rate_limiter import IPRateLimitMiddleware
 

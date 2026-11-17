@@ -1,8 +1,8 @@
 """GET /forecasts/point: the hourly forecast at one place, for the app's forecast screen.
 
 Every hour comes from the best model that covers the place at that time:
-  1. the daily WRF run's ~2 km nest (d02), when the place is inside it;
-  2. its 6 km parent (d01);
+  1. a completed WRF run's nest (d02), when the place is inside it (finer grid, then newest run);
+  2. a run's parent grid (d01), by the same order;
   3. GFS 0.25 deg, interpolated bilinearly from the four surrounding grid points (anywhere).
 WRF has no visibility or CAPE; those come from GFS at the same hour.
 """
@@ -24,7 +24,7 @@ from utils import point_cube
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/forecasts", tags=["forecasts"])
 
-SOURCE_LABEL = {"d02": "WRF 2 km", "d01": "WRF 6 km", "gfs": "GFS 0.25°"}
+SOURCE_LABEL = {"d02": "WRF 2 km", "d01": "WRF 6 km", "gfs": "GFS 0.25°", "ifs": "IFS 0.25°"}
 _SURFACE = ("t2", "rh2", "u10", "v10", "precip_rate", "cloud_cover")
 
 # Surface fields of WRF volumes, keyed by (path, mtime): a volume is decoded once.
@@ -96,9 +96,10 @@ def _wrf_point(path: str, lat: float, lon: float) -> Optional[Dict[str, float]]:
     }
 
 
-def _daily_runs_covering(lat: float, lon: float) -> List[tuple]:
-    """[(run_id, init_time, {domain: {valid_time: path}})] of completed daily runs whose grid
-    contains the point, newest first."""
+def _runs_covering(lat: float, lon: float, run_id: Optional[str] = None) -> List[dict]:
+    """Completed runs (daily or not) whose grid contains the point, newest first:
+    [{run_id, init, name, domains: {domain: {dx_m, files: {valid_time: path}}}}]. Runs whose forecast
+    has ended are left out (the expiry job deletes them); ``run_id`` restricts to that run."""
     from database.database import SessionLocal
     from database.models import WrfRuns
     from routes.wrf import volume_files, volume_time
@@ -106,21 +107,40 @@ def _daily_runs_covering(lat: float, lon: float) -> List[tuple]:
 
     out = []
     with SessionLocal() as db:
-        runs = (db.query(WrfRuns).filter(WrfRuns.status == "COMPLETED")
-                .order_by(WrfRuns.init_time.desc()).all())
-        runs = [(r.id, r.init_time) for r in runs if (r.config or {}).get("label") == "daily"]
-    for run_id, init in runs:
+        q = db.query(WrfRuns).filter(WrfRuns.status == "COMPLETED")
+        if run_id:
+            q = q.filter(WrfRuns.id == run_id)
+        rows = q.order_by(WrfRuns.init_time.desc()).all()
+        runs = [(r.id, r.init_time, r.name or (r.config or {}).get("name")) for r in rows]
+    now = dt.datetime.now(dt.timezone.utc)
+    for run_id, init, name in runs:
         domains = {}
         for dom in ("d02", "d01"):
             files = volume_files(run_id, dom)
             if not files:
                 continue
-            w, s, e, n = vf.read(files[0])[0]["grid"]["bbox"]
+            g = vf.read(files[0])[0]["grid"]
+            w, s, e, n = g["bbox"]
             if w <= lon <= e and s <= lat <= n:
-                domains[dom] = {volume_time(p): p for p in files}
-        if domains:
-            out.append((run_id, init, domains))
+                mid = math.cos(math.radians((s + n) / 2))
+                dx_m = (e - w) * 111_320.0 * mid / max(1, g.get("nx", 2) - 1)
+                domains[dom] = {"dx_m": dx_m, "files": {volume_time(p): p for p in files}}
+        if domains and max(t for d in domains.values() for t in d["files"]) >= now:
+            out.append({"run_id": run_id, "init": init, "name": name, "domains": domains})
     return out
+
+
+def _rank(dom: str, dx_m: float, init: str) -> tuple:
+    """Sort key, best first: the nest over the parent, then the finer grid, then the newest init."""
+    return (0 if dom == "d02" else 1, round(dx_m / 100.0), -_init_key(init))
+
+
+def _init_key(init) -> float:
+    """Sortable number for an init time (a datetime or a string such as 2026111600)."""
+    if isinstance(init, dt.datetime):
+        return init.timestamp()
+    digits = "".join(c for c in str(init) if c.isdigit())
+    return float(digits or 0)
 
 
 def _wind(u: Optional[float], v: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
@@ -134,38 +154,72 @@ def _clean(x: Optional[float], nd: int = 1) -> Optional[float]:
     return None if x is None or (isinstance(x, float) and math.isnan(x)) else round(float(x), nd)
 
 
-def point_series(lat: float, lon: float) -> dict:
-    cycle = ff.latest_cycle("gfs")
+def parse_source(source: str) -> Tuple[str, Optional[str]]:
+    """("auto"|"gfs"|"ifs"|"wrf", run_id or None); 400 for anything else."""
+    s = (source or "auto").strip()
+    low = s.lower()
+    if low in ("auto", "gfs", "ifs"):
+        return low, None
+    if low.startswith("wrf:") and len(s) > 4:
+        return "wrf", s[4:]
+    raise HTTPException(status_code=400, detail=f"Unknown source {source!r}; use auto, gfs, ifs or wrf:<run id>")
+
+
+def _model_series(model: str, lat: float, lon: float):
+    """({valid time: fields}, cycle init) for one global model's newest cycle, from its point cubes."""
+    cycle = ff.latest_cycle(model)
+    out: Dict[dt.datetime, Dict[str, float]] = {}
+    if cycle is None or not cycle.files:
+        return out, None
+    paths = [cycle.files[h] for h in cycle.hours]
+    point_cube.ensure_cubes(paths)  # cubes missing for older downloads: built once, in parallel
+    for h in cycle.hours:
+        cube = point_cube.cube_path(cycle.files[h])
+        try:
+            out[cycle.valid_time(h)] = point_cube.sample(cube, lat, lon)
+        except (OSError, ValueError):
+            continue
+    return out, cycle.init
+
+
+def point_series(lat: float, lon: float, source: str = "auto") -> dict:
+    """``source``: auto (best covering WRF run per hour, else GFS), gfs, ifs, or wrf:<run id>
+    (that run only: its nest where the place is inside it, else its parent; hours outside the
+    run are not returned)."""
+    kind, only_run = parse_source(source)
     gfs: Dict[dt.datetime, Dict[str, float]] = {}
     init = None
-    if cycle is not None and cycle.files:
-        init = cycle.init
-        paths = [cycle.files[h] for h in cycle.hours]
-        point_cube.ensure_cubes(paths)  # cubes missing for older downloads: built once, in parallel
-        for h in cycle.hours:
-            cube = point_cube.cube_path(cycle.files[h])
-            try:
-                gfs[cycle.valid_time(h)] = point_cube.sample(cube, lat, lon)
-            except (OSError, ValueError):
-                continue
+    base = "ifs" if kind == "ifs" else "gfs"
+    if kind != "wrf":
+        gfs, init = _model_series(base, lat, lon)
 
-    wrf: Dict[dt.datetime, Tuple[str, str, Dict[str, float]]] = {}
-    try:
-        covering = _daily_runs_covering(lat, lon)
-    except Exception:  # noqa: BLE001 - WRF is an extra; GFS alone still answers
-        logger.exception("Daily WRF lookup failed")
-        covering = []
-    # Oldest run first so that the newest run's hours win.
-    for run_id, _, domains in reversed(covering):
-        for dom in ("d01", "d02"):  # d02 last: the nest wins where both cover the place
-            for t, path in domains.get(dom, {}).items():
+    # Per hour, the best covering run wins: nest before parent, finer grid, then newest init.
+    wrf: Dict[dt.datetime, Tuple[tuple, str, str, Optional[str], float, Dict[str, float]]] = {}
+    covering: List[dict] = []
+    if kind in ("auto", "wrf"):
+        try:
+            covering = _runs_covering(lat, lon, only_run) if only_run else _runs_covering(lat, lon)
+        except Exception:  # noqa: BLE001 - WRF is an extra; GFS alone still answers
+            logger.exception("WRF run lookup failed")
+            if kind == "wrf":
+                raise
+            covering = []
+        if kind == "wrf" and not covering:
+            raise HTTPException(status_code=404,
+                                detail="That WRF run is not available here (it has expired or does not cover this place)")
+    for run in covering:
+        for dom, d in run["domains"].items():
+            rank = _rank(dom, d["dx_m"], run["init"])
+            for t, path in d["files"].items():
+                if t in wrf and wrf[t][0] <= rank:
+                    continue
                 try:
                     p = _wrf_point(path, lat, lon)
                 except Exception:  # noqa: BLE001
                     logger.exception("WRF point read failed for %s", path)
                     p = None
                 if p is not None:
-                    wrf[t] = (dom, run_id, p)
+                    wrf[t] = (rank, dom, run["run_id"], run.get("name"), d["dx_m"], p)
 
     times = sorted(set(gfs) | set(wrf))
     if not times:
@@ -174,16 +228,20 @@ def point_series(lat: float, lon: float) -> dict:
     for t in times:
         g = gfs.get(t, {})
         if t in wrf:
-            dom, run_id, p = wrf[t]
+            _, dom, run_id, run_name, dx_m, p = wrf[t]
             vals = {**g, **{k: v for k, v in p.items() if v is not None}}
             src = dom
+            label = f"WRF {max(1, round(dx_m / 1000))} km" + (f" · {run_name}" if run_name else "")
         else:
-            vals, src, run_id = g, "gfs", None
+            vals, src, run_id, run_name = g, base, None, None
+            label = SOURCE_LABEL[base]
         speed, direction = _wind(vals.get("u10"), vals.get("v10"))
         hours.append({
             "time": ff.iso(t),
             "source": src,
             "run_id": run_id,
+            "run_name": run_name,
+            "label": label,
             "t2": _clean(vals.get("t2")),
             "rh2": _clean(vals.get("rh2"), 0),
             "wind_speed": _clean(speed),
@@ -196,7 +254,9 @@ def point_series(lat: float, lon: float) -> dict:
     return {
         "lat": round(lat, 4),
         "lon": round(lon, 4),
+        "source": source if kind == "wrf" else kind,
         "gfs_init_time": ff.iso(init) if init else None,
+        "init_time": ff.iso(init) if init else None,
         "sources": SOURCE_LABEL,
         "hours": hours,
     }
@@ -215,22 +275,27 @@ def _data_key() -> tuple:
     from wrf import settings as wcfg
 
     c = ff.latest_cycle("gfs")
+    ci = ff.latest_cycle("ifs")
     vols = glob.glob(os.path.join(wcfg.DATA_DIR, "wrf_volumes", "*", "**", "*.nvol.gz"), recursive=True)
     newest = max((os.path.getmtime(v) for v in vols), default=0.0)
-    return (c.init if c else None, len(c.files) if c else 0, len(vols), newest)
+    return (c.init if c else None, len(c.files) if c else 0, ci.init if ci else None,
+            len(ci.files) if ci else 0, len(vols), newest)
 
 
 @router.get("/point")
-def get_point_forecast(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=360)):
-    """Hourly forecast at a place: WRF (2 km nest or 6 km parent) where the daily run covers it,
-    GFS elsewhere. Each hour says which model it came from."""
+def get_point_forecast(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=360),
+                       source: str = Query("auto")):
+    """Hourly forecast at a place. source=auto: WRF (nest or parent of the best covering run) where
+    a run covers it, GFS elsewhere; gfs / ifs: that model only; wrf:<run id>: that run only.
+    Each hour says which model it came from."""
+    parse_source(source)
     lon = ((lon + 180.0) % 360.0) - 180.0
-    key = (round(lat, 2), round(lon, 2), _data_key())
+    key = (round(lat, 2), round(lon, 2), source, _data_key())
     with _cache_lock:
         if key in _cache:
             _cache.move_to_end(key)
             return _cache[key]
-    result = point_series(lat, lon)
+    result = point_series(lat, lon, source)
     with _cache_lock:
         _cache[key] = result
         while len(_cache) > 512:

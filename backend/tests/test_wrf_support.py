@@ -40,7 +40,7 @@ def test_default_delhi_run_is_valid():
     ({"grid_dx_m": 1000}, "grid_dx_m"),
     ({"e_we": 400}, "e_we"),
     ({"e_we": 200, "e_sn": 200}, "points"),
-    ({"seed_model": "ifs"}, "seed_model"),
+    ({"seed_model": "era5"}, "seed_model"),
     ({"physics_suite": "magic"}, "physics_suite"),
     ({"center_lat": 85}, "center_lat"),
     ({"center_lon": 2.0}, "0 degree meridian"),
@@ -60,6 +60,10 @@ def test_estimate_matches_the_measured_run():
 
 # ── staging ─────────────────────────────────────────────────────────────────
 
+def OK(path, bbox):
+    return None
+
+
 def _cfg():
     return base(grid_dx_m=9000)
 
@@ -69,10 +73,26 @@ def test_input_files_follow_the_interval():
         "gfs.t00z.pgrb2.0p25.f000", "gfs.t00z.pgrb2.0p25.f003", "gfs.t00z.pgrb2.0p25.f006"]
 
 
-def test_download_bbox_covers_domain_plus_padding():
-    b = staging.download_bbox(_cfg())
-    assert b["left"] < 77.21 - 9.0 < b["left"] + 1 and b["right"] > 77.21 + 9.0
-    assert b["bottom"] < 28.61 < b["top"]
+@pytest.mark.parametrize("lat, lon", [(0.5, 100.0), (28.61, 77.21), (64.8, 212.3), (-55.0, 290.0)])
+def test_download_bbox_covers_every_domain_corner(lat, lon):
+    """The input area must hold the domain's corners (with margin) at any latitude: a degree of
+    longitude shrinks with cos(latitude), so the box is wider in longitude far from the equator
+    (a polar run at 64.8 N failed in metgrid when it was a square in degrees)."""
+    import math
+
+    cfg_ = {**_cfg(), "center_lat": lat, "center_lon": lon}
+    b = staging.download_bbox(cfg_)
+    half_km = cfg_["grid_dx_m"] * max(cfg_["e_we"], cfg_["e_sn"]) / 2 / 1000
+    for dn, de in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        # Corner by great-circle displacement from the centre.
+        d = math.hypot(half_km, half_km) / 6371.0
+        brg = math.atan2(de, dn)
+        p1, l1 = math.radians(lat), math.radians(lon)
+        p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(brg))
+        l2 = l1 + math.atan2(math.sin(brg) * math.sin(d) * math.cos(p1), math.cos(d) - math.sin(p1) * math.sin(p2))
+        clat, clon = math.degrees(p2), math.degrees(l2)
+        assert b["bottom"] + 1 < clat < b["top"] - 1, (clat, b)
+        assert b["left"] + 1 < clon < b["right"] - 1, (clon, b)
 
 
 def test_staging_downloads_only_what_is_missing(tmp_path):
@@ -84,7 +104,7 @@ def test_staging_downloads_only_what_is_missing(tmp_path):
 
     os.makedirs(tmp_path / "input")
     open(tmp_path / "input" / "gfs.t00z.pgrb2.0p25.f000", "wb").write(b"GRIB")
-    staging.stage_inputs(str(tmp_path), _cfg(), S, fetch=fake_fetch)
+    staging.stage_inputs(str(tmp_path), _cfg(), S, fetch=fake_fetch, probe=lambda *a: True, check=OK)
     assert calls == [("20261115", "00", 3), ("20261115", "00", 6)]
 
 
@@ -93,7 +113,7 @@ def test_staging_failure_names_the_hour_and_the_retention(tmp_path):
         raise RuntimeError("HTTP 404")
 
     with pytest.raises(StagingError) as e:
-        staging.stage_inputs(str(tmp_path), _cfg(), S, fetch=broken)
+        staging.stage_inputs(str(tmp_path), _cfg(), S, fetch=broken, probe=lambda *a: True, check=OK)
     assert "f000" in str(e.value) and "10 days" in str(e.value)
 
 
@@ -126,7 +146,7 @@ def test_migration_adds_missing_column_once():
     with engine.begin() as c:
         c.execute(text("CREATE TABLE wrf_runs (id VARCHAR PRIMARY KEY, status VARCHAR)"))
         c.execute(text("INSERT INTO wrf_runs VALUES ('a', 'QUEUED')"))
-    assert ensure_columns(engine) == ["wrf_runs.config"]
+    assert ensure_columns(engine) == ["wrf_runs.config", "wrf_runs.name"]
     assert ensure_columns(engine) == []
     with engine.connect() as c:
         assert c.execute(text("SELECT id, config FROM wrf_runs")).one() == ("a", None)
@@ -234,9 +254,17 @@ def test_completed_runs_and_their_volumes_are_served(client):
         run.status, run.finished_at = "COMPLETED", dt.datetime.now(UTC)
         db.commit()
 
-    runs = client.get("/wrf/runs").json()
+    import routes.wrf as rw
+
+    rw_now = rw._now
+    rw._now = lambda: dt.datetime(2026, 11, 15, 3, 30, tzinfo=UTC)  # the fixtures end at 04z
+    try:
+        runs = client.get("/wrf/runs").json()
+    finally:
+        rw._now = rw_now
     assert runs[0]["id"] == job_id and runs[0]["valid_times"] == ["2026-11-15T03:00:00Z", "2026-11-15T04:00:00Z"]
     assert len(runs[0]["bbox"]) == 4
+    assert client.get("/wrf/runs").json() == []  # the real clock is past the run's end: not offered
 
     r = client.get("/volume/wrf", params={"run_id": job_id, "time": "2026-11-15T04:10:00Z"})
     assert r.status_code == 200 and r.headers["content-encoding"] == "gzip"

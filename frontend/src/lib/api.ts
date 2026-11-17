@@ -12,6 +12,9 @@ import type {
   ProfileResponse,
   TimesResponse,
   WrfDaily,
+  WrfProjection,
+  WrfSeed,
+  ServerStatus,
   PointForecast,
 } from "@/lib/api-types";
 
@@ -179,13 +182,16 @@ export const wrfDailyQuery = () =>
 
 /** The hourly forecast at a place (WRF where the daily run covers it, GFS elsewhere). The place
  *  is rounded to ~1 km so that small pin moves share a cache entry. */
-export const pointForecastQuery = (point: LatLon) => {
+export const pointForecastQuery = (point: LatLon, source: string = "auto") => {
   const lat = Math.round(point.lat * 100) / 100;
   const lon = Math.round(point.lon * 100) / 100;
   return queryOptions({
-    queryKey: ["point", lat, lon] as const,
+    queryKey: ["point", lat, lon, source] as const,
     queryFn: ({ signal }) =>
-      getJson<PointForecast>(`/forecasts/point?lat=${lat}&lon=${lon}`, signal),
+      getJson<PointForecast>(
+        `/forecasts/point?lat=${lat}&lon=${lon}&source=${encodeURIComponent(source)}`,
+        signal,
+      ),
     staleTime: 10 * MINUTE,
     refetchInterval: 30 * MINUTE,
     placeholderData: keepPreviousData,
@@ -231,12 +237,34 @@ export const submitWrfRun = (password: string, req: WrfSubmit) =>
   postWrf<{ job_id: string; estimated_minutes: number }>("/wrf/submit", password, req);
 
 /** Set where the daily WRF run goes (needs the WRF password); a run for today is queued. */
-export const setDailyLocation = (password: string, lat: number, lon: number) =>
+export interface DailyOptions {
+  hours?: number;
+  projection?: WrfProjection;
+  seed_model?: WrfSeed;
+  name_prefix?: string;
+}
+
+export const setDailyLocation = (
+  password: string,
+  lat: number,
+  lon: number,
+  options: DailyOptions = {},
+) =>
   postWrf<{ location: WrfDaily["location"]; job_id: string | null }>(
     "/wrf/daily/location",
     password,
-    { center_lat: lat, center_lon: lon },
+    { center_lat: lat, center_lon: lon, ...options },
   );
+
+/** What the server is doing: GFS download, IFS, terrain data, WRF queue. Refreshes every 30 s. */
+export const serverStatusQuery = () =>
+  queryOptions({
+    queryKey: ["status"] as const,
+    queryFn: ({ signal }) => getJson<ServerStatus>("/status", signal),
+    refetchInterval: 30_000,
+    staleTime: 15_000,
+    retry,
+  });
 
 export const cancelWrfJob = (password: string, jobId: string) =>
   postWrf<{ status: string }>(`/wrf/jobs/${jobId}/cancel`, password);

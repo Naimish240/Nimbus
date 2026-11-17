@@ -133,6 +133,8 @@ def get_volume(source: str, time: Optional[str] = Query(None, description="ISO 8
             raise HTTPException(status_code=400, detail="source=wrf needs run_id")
         return _wrf_volume(run_id, time, domain)
     source = ff.validate_source(source)
+    if source == "ifs":
+        return _ifs_volume(time, bbox)
     if source != "gfs":
         raise HTTPException(status_code=404, detail=f"No 3D volume data for {source.upper()}")
     box = _parse_bbox(bbox)
@@ -147,6 +149,35 @@ def get_volume(source: str, time: Optional[str] = Query(None, description="ISO 8
             if not os.path.exists(path):
                 try:
                     vol = vgfs.process_grib(grib, list(box))
+                except ValueError as e:
+                    raise HTTPException(status_code=404, detail=str(e))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = f"{path}.{os.getpid()}.part"
+                vf.write(vol, tmp)
+                os.replace(tmp, path)
+    return FileResponse(
+        path,
+        media_type="application/octet-stream",
+        headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=3600"},
+    )
+
+
+def _ifs_volume(time: Optional[str], bbox: Optional[str]) -> FileResponse:
+    """IFS open data (global files from scripts/download_ifs.py) as a volume. Clouds are
+    estimated from humidity and IFS's own low/medium/high cloud cover (volume/ifs.py); the header
+    carries "clouds": "estimated"."""
+    from volume import ifs as vifs
+
+    box = _parse_bbox(bbox)
+    cycle, hour, grib = ff.resolve("ifs", ff.parse_time(time))
+    step0 = cycle.files.get(0)
+    tag = "_".join(f"{v:g}" for v in box)
+    path = os.path.join(CACHE_DIR, "ifs", f"{cycle.init:%Y%m%d%H}", f"f{hour:03d}_{tag}.nvol.gz")
+    if not os.path.exists(path):
+        with _lock_for(path):
+            if not os.path.exists(path):
+                try:
+                    vol = vifs.process_grib(grib, list(box), step0 if step0 and step0 != grib else None)
                 except ValueError as e:
                     raise HTTPException(status_code=404, detail=str(e))
                 os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -53,9 +53,10 @@ def test_wrf_hours_replace_gfs_and_nest_wins(monkeypatch):
     monkeypatch.setattr(point.point_cube, "sample",
                         lambda c, lat, lon: dict(t2=10.0, rh2=50.0, u10=0.0, v10=-5.0, precip=0.0,
                                                  cloud=20.0, vis=9000.0, cape=100.0))
-    monkeypatch.setattr(point, "_daily_runs_covering", lambda lat, lon: [
-        ("run1", "2026111600", {"d01": {t0: "d01_0", t0 + dt.timedelta(hours=1): "d01_1"},
-                                "d02": {t0 + dt.timedelta(hours=1): "d02_1"}})])
+    monkeypatch.setattr(point, "_runs_covering", lambda lat, lon: [
+        {"run_id": "run1", "init": "2026111600", "name": "Delhi",
+         "domains": {"d01": {"dx_m": 6000, "files": {t0: "d01_0", t0 + dt.timedelta(hours=1): "d01_1"}},
+                     "d02": {"dx_m": 2000, "files": {t0 + dt.timedelta(hours=1): "d02_1"}}}}])
     monkeypatch.setattr(point, "_wrf_point", lambda path, lat, lon: dict(
         t2=20.0 if path.startswith("d01") else 21.0, rh2=60.0, u10=5.0, v10=0.0, precip=1.0, cloud=None))
 
@@ -63,5 +64,47 @@ def test_wrf_hours_replace_gfs_and_nest_wins(monkeypatch):
     assert [h["source"] for h in hours] == ["d01", "d02", "gfs"]
     assert [h["t2"] for h in hours] == [20.0, 21.0, 10.0]
     assert hours[0]["vis"] == 9000.0 and hours[0]["cloud"] == 20.0  # WRF gaps filled from GFS
+    assert [h["run_name"] for h in hours] == ["Delhi", "Delhi", None]
+    assert [h["label"] for h in hours] == ["WRF 6 km · Delhi", "WRF 2 km · Delhi", "GFS 0.25°"]
     assert hours[0]["wind_dir"] == 270.0  # u>0: wind from the west
     assert hours[2]["wind_dir"] == 0.0 and hours[2]["wind_speed"] == 5.0  # v<0: from the north
+
+
+def test_finest_then_newest_run_wins(monkeypatch):
+    t0 = dt.datetime(2026, 11, 16, tzinfo=dt.timezone.utc)
+
+    class Cycle:
+        init = t0
+        hours = [0]
+        files = {0: "/x/gfs_20261116_t00z_f000.grib2"}
+
+        def valid_time(self, h):
+            return t0
+
+    monkeypatch.setattr(point.ff, "latest_cycle", lambda s: Cycle())
+    monkeypatch.setattr(point.point_cube, "ensure_cubes", lambda paths: None)
+    monkeypatch.setattr(point.point_cube, "sample", lambda c, lat, lon: dict(t2=10.0))
+    monkeypatch.setattr(point, "_wrf_point", lambda path, lat, lon: dict(t2=float(path.split("_")[1])))
+
+    def run(rid, init, name, doms):
+        return {"run_id": rid, "init": init, "name": name,
+                "domains": {d: {"dx_m": dx, "files": {t0: f"{d}_{rid}"}} for d, dx in doms.items()}}
+
+    # Newest first, as the DB lists them. "b" is newer but only has a 6 km grid; "a" has a nest.
+    monkeypatch.setattr(point, "_runs_covering", lambda lat, lon: [
+        run("2", "2026111612", "b", {"d01": 6000}),
+        run("1", "2026111600", "a", {"d01": 6000, "d02": 2000}),
+        run("0", "2026111512", "c", {"d01": 3000}),
+    ])
+    h = point.point_series(28.6, 77.2)["hours"][0]
+    assert (h["source"], h["run_id"], h["run_name"]) == ("d02", "1", "a")
+
+    # Without a nest: the finer parent grid beats the newer coarser one.
+    monkeypatch.setattr(point, "_runs_covering", lambda lat, lon: [
+        run("2", "2026111612", "b", {"d01": 6000}), run("0", "2026111512", "c", {"d01": 3000})])
+    assert point.point_series(28.6, 77.2)["hours"][0]["run_id"] == "0"
+
+    # Same grid: the newest init wins.
+    monkeypatch.setattr(point, "_runs_covering", lambda lat, lon: [
+        run("2", "2026111612", "b", {"d01": 6000}), run("1", "2026111600", "a", {"d01": 6000})])
+    assert point.point_series(28.6, 77.2)["hours"][0]["run_id"] == "2"

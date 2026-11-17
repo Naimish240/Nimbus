@@ -197,7 +197,10 @@ vec2 projectXY(float lon, float lat, vec4 proj) {
     float th = proj.y * dl;
     return vec2(rho * sin(th), -rho * cos(th));
   }
-  return vec2(dl, log(tan(PI / 4.0 + lat / 2.0)));
+  if (proj.x < 2.5) return vec2(dl, log(tan(PI / 4.0 + lat / 2.0)));
+  // Polar stereographic (mode 3, proj.y = hemisphere sign); matches project() in volume-texture.ts.
+  float rhoP = tan(PI / 4.0 - proj.y * lat / 2.0);
+  return vec2(rhoP * sin(dl), -proj.y * rhoP * cos(dl));
 }
 
 vec2 gridIndex(float lon, float lat) {

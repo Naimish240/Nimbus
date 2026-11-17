@@ -54,6 +54,7 @@ class WrfRuns(Base):
     physics_suite = Column(String, default="CONUS")
     start_time = Column(String)
     end_time = Column(String)
+    name = Column(String)  # optional display name chosen by the user (or the daily run's)
     config = Column(JSON)  # the full run request, so a queued job survives a restart
     container_id = Column(String)
     log_path = Column(String)

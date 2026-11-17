@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { pointForecastQuery } from "@/lib/api";
 import type { LatLon, PointHour, PointSource } from "@/lib/api-types";
+import { isWrf, pointSourceParam, type Source } from "@/lib/sources";
 import {
   compass,
   conditionOf,
@@ -74,6 +75,7 @@ const SOURCE_STYLE: Record<PointSource, string> = {
   d02: "bg-emerald-500/25 text-emerald-200 border-emerald-400/40",
   d01: "bg-sky-500/25 text-sky-200 border-sky-400/40",
   gfs: "bg-white/10 text-white/70 border-white/20",
+  ifs: "bg-violet-500/25 text-violet-200 border-violet-400/40",
 };
 
 const LABEL = "font-mono text-[10px] uppercase tracking-widest text-muted-foreground";
@@ -84,11 +86,26 @@ const kmh = (ms: number | null) => (ms === null ? "–" : `${Math.round(ms * 3.6
 
 /** Which models the series uses, in order, as "WRF 2 km until 05:30, then GFS 0.25°". */
 function sourceRuns(hours: PointHour[]) {
-  const runs: { source: PointSource; from: string; to: string }[] = [];
+  const runs: {
+    source: PointSource;
+    runId: string | null;
+    label?: string;
+    from: string;
+    to: string;
+  }[] = [];
   for (const h of hours) {
     const last = runs[runs.length - 1];
-    if (last && last.source === h.source) last.to = h.time;
-    else runs.push({ source: h.source, from: h.time, to: h.time });
+    if (last && last.source === h.source && last.runId === h.run_id) last.to = h.time;
+    else {
+      const seg: (typeof runs)[number] = {
+        source: h.source,
+        runId: h.run_id,
+        from: h.time,
+        to: h.time,
+      };
+      if (h.label) seg.label = h.label;
+      runs.push(seg);
+    }
   }
   return runs;
 }
@@ -116,8 +133,24 @@ function Detail({
   );
 }
 
-export function ForecastPanel({ point, onClose }: { point: LatLon; onClose: () => void }) {
-  const q = useQuery(pointForecastQuery(point));
+const dayTime = (iso: string) =>
+  new Date(Date.parse(iso)).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+  });
+
+export function ForecastPanel({
+  point,
+  source = "auto",
+  onClose,
+}: {
+  point: LatLon;
+  /** The source chosen in the model selector: auto, gfs, ifs or one WRF run. */
+  source?: Source;
+  onClose: () => void;
+}) {
+  const q = useQuery(pointForecastQuery(point, pointSourceParam(source)));
   const data = q.data;
   const now = Date.now();
 
@@ -168,6 +201,9 @@ export function ForecastPanel({ point, onClose }: { point: LatLon; onClose: () =
           </div>
         )}
         {q.error && !data && <p className="py-10 text-sm text-red-300">{q.error.message}</p>}
+        {data && data.hours.length === 0 && (
+          <p className="py-10 text-sm text-muted-foreground">No forecast hours for this source.</p>
+        )}
 
         {view && data && (
           <>
@@ -190,13 +226,20 @@ export function ForecastPanel({ point, onClose }: { point: LatLon; onClose: () =
               {view.runs.map((r, k) => (
                 <span
                   key={k}
-                  className={`rounded-full border px-2 py-0.5 font-mono ${SOURCE_STYLE[r.source]}`}
+                  className={`max-w-full truncate rounded-full border px-2 py-0.5 font-mono ${SOURCE_STYLE[r.source]}`}
                 >
-                  {data.sources[r.source]}
+                  {r.label ?? data.sources[r.source]}
                   {view.runs.length > 1 && ` · ${hourText(r.from)}–${hourText(r.to)}`}
                 </span>
               ))}
             </div>
+
+            {isWrf(source) && (
+              <p className="mb-3 text-[11px] text-muted-foreground">
+                This run covers {dayTime(data.hours[0]!.time)} to{" "}
+                {dayTime(data.hours[data.hours.length - 1]!.time)}; there is no forecast outside it.
+              </p>
+            )}
 
             {/* Hourly */}
             <section className="rounded-2xl border border-white/10 bg-white/[0.06] p-3">
@@ -218,8 +261,8 @@ export function ForecastPanel({ point, onClose }: { point: LatLon; onClose: () =
                         {(h.precip ?? 0) >= 0.1 ? `${(h.precip ?? 0).toFixed(1)}` : ""}
                       </span>
                       <span
-                        className={`h-1 w-1 rounded-full ${h.source === "gfs" ? "bg-white/30" : h.source === "d02" ? "bg-emerald-300" : "bg-sky-300"}`}
-                        title={data.sources[h.source]}
+                        className={`h-1 w-1 rounded-full ${h.source === "gfs" ? "bg-white/30" : h.source === "ifs" ? "bg-violet-300" : h.source === "d02" ? "bg-emerald-300" : "bg-sky-300"}`}
+                        title={h.label ?? data.sources[h.source]}
                       />
                     </div>
                   );
@@ -319,8 +362,8 @@ export function ForecastPanel({ point, onClose }: { point: LatLon; onClose: () =
             <p className="mt-3 flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <Thermometer className="h-3 w-3" />
               Times in your time zone.
-              {data.gfs_init_time &&
-                ` GFS cycle ${data.gfs_init_time.slice(0, 13).replace("T", " ")}Z.`}
+              {(data.init_time ?? data.gfs_init_time) &&
+                ` ${source === "ifs" ? "IFS" : "GFS"} cycle ${(data.init_time ?? data.gfs_init_time)!.slice(0, 13).replace("T", " ")}Z.`}
             </p>
           </>
         )}

@@ -91,11 +91,20 @@ export interface WrfLimits {
   max_active: number;
   cycle_hours: number[];
   max_age_days: number;
+  /** How far back each seed's cycles are available (GFS 9 days, IFS 3). */
+  max_age_days_by_seed?: Partial<Record<WrfSeed, number>>;
 }
+
+export type WrfProjection = "auto" | "lambert" | "mercator" | "polar";
+export type WrfSeed = "gfs" | "ifs";
 
 export interface WrfJob {
   id: string;
   label: string | null;
+  name?: string | null;
+  projection?: WrfProjection;
+  /** What "auto" resolved to. */
+  projection_used?: Exclude<WrfProjection, "auto"> | null;
   domain_id: string;
   status: WrfStatus;
   progress: number | null;
@@ -126,6 +135,9 @@ export interface WrfRun extends WrfJob {
 
 export interface WrfSubmit {
   label?: string;
+  name?: string;
+  projection?: WrfProjection;
+  seed_model?: WrfSeed;
   physics_suite: string;
   center_lat: number;
   center_lon: number;
@@ -164,8 +176,18 @@ export interface LatLon {
 }
 
 /** GET /wrf/daily: the owner's standing location for the daily WRF run, and its recent runs. */
+export interface WrfDailyLocation {
+  center_lat: number;
+  center_lon: number;
+  set_at: string;
+  hours?: number;
+  projection?: WrfProjection;
+  seed_model?: WrfSeed;
+  name_prefix?: string | null;
+}
+
 export interface WrfDaily {
-  location: { center_lat: number; center_lon: number; set_at: string } | null;
+  location: WrfDailyLocation | null;
   hours: number;
   cycle_hour: number;
   runs: WrfJob[];
@@ -173,12 +195,16 @@ export interface WrfDaily {
 
 /** Where one hour of the point forecast came from: the daily WRF run's 2 km nest (d02) or 6 km
  *  parent (d01), or GFS 0.25 deg. */
-export type PointSource = "d02" | "d01" | "gfs";
+export type PointSource = "d02" | "d01" | "gfs" | "ifs";
 
 export interface PointHour {
   time: string;
   source: PointSource;
   run_id: string | null;
+  /** Name of the run the hour came from. */
+  run_name?: string | null;
+  /** E.g. "WRF 2 km · Delhi". */
+  label?: string;
   /** degC */
   t2: number | null;
   /** % */
@@ -201,7 +227,42 @@ export interface PointHour {
 export interface PointForecast {
   lat: number;
   lon: number;
+  /** The source asked for: auto, gfs, ifs or wrf:<run id>. */
+  source?: string;
   gfs_init_time: string | null;
+  /** Cycle of the global model used (GFS, or IFS for source=ifs). */
+  init_time?: string | null;
   sources: Record<PointSource, string>;
   hours: PointHour[];
+}
+
+/** GET /status: what the server is doing right now. Times are ISO UTC or null. */
+export interface WrfQueueItem {
+  id: string;
+  name: string | null;
+  status: WrfStatus;
+  progress: number | null;
+  started: string | null;
+  created?: string | null;
+  finished?: string | null;
+}
+
+export interface ServerStatus {
+  gfs: {
+    target_cycle: string | null;
+    hours_on_disk: number;
+    hours_total: number;
+    complete: boolean;
+    serving_cycle: string | null;
+    last_check: string | null;
+    next_check: string | null;
+  };
+  ifs: { latest_cycle: string | null; files: number; complete: boolean };
+  geog: { ready: boolean; missing: string[] };
+  wrf: {
+    active: WrfQueueItem[];
+    queued: WrfQueueItem[];
+    last_finished: WrfQueueItem | null;
+  };
+  server_time: string;
 }

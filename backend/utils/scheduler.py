@@ -58,6 +58,18 @@ def run_daily_wrf():
         logger.error(f"Error queuing the daily WRF run: {e}", exc_info=True)
 
 
+def run_wrf_expiry():
+    """Delete the outputs of expired WRF runs and of failed/cancelled ones (wrf/orchestrator.py)."""
+    try:
+        from wrf import orchestrator
+
+        n = orchestrator.expire_runs()
+        if n:
+            logger.info("WRF expiry: cleaned up %d run(s)", n)
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error expiring WRF runs: {e}", exc_info=True)
+
+
 def _is_data_dir_empty(path: str) -> bool:
     """Return True if *path* has no .grib2 files, or only ones older than STALE_AFTER_S."""
     if not os.path.isdir(path):
@@ -120,6 +132,16 @@ def start_scheduler():
         coalesce=True,
     )
 
+    scheduler.add_job(
+        run_wrf_expiry,
+        trigger=IntervalTrigger(minutes=15, timezone="UTC"),
+        id="wrf_expiry_job",
+        name="Delete expired WRF runs (every 15 min)",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
     scheduler.start()
     logger.info("Forecast Download Scheduler started successfully.")
     for job in scheduler.get_jobs():
@@ -137,11 +159,13 @@ def start_scheduler():
     # Point cubes for GFS hours downloaded before cubes existed (forecast screen).
     try:
         from utils import forecast_files as ff, point_cube
-        cycle = ff.latest_cycle("gfs")
-        if cycle is not None:
-            point_cube.ensure_cubes_in_background([cycle.files[h] for h in cycle.hours])
+        for model in ("gfs", "ifs"):
+            cycle = ff.latest_cycle(model)
+            if cycle is not None:
+                point_cube.ensure_cubes_in_background([cycle.files[h] for h in cycle.hours])
     except Exception:  # noqa: BLE001
         logger.exception("Point cube bootstrap failed")
+    threading.Thread(target=run_wrf_expiry, name="wrf-expiry-bootstrap", daemon=True).start()
     # And today's WRF run, if it was missed (the job is skipped when it already exists).
     threading.Thread(target=run_daily_wrf, name="daily-wrf-bootstrap", daemon=True).start()
 

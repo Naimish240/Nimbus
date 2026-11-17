@@ -25,7 +25,7 @@ export interface SettingsModalProps {
   onClose: () => void;
   onStartTour?: () => void;
   /** Opens the WRF panel (run and view downscaling) on the main screen. */
-  onOpenWrf?: () => void;
+  onOpenWrf?: (tab?: "daily" | "new" | "jobs" | "status") => void;
   forecastModel?: string;
   onForecastModelChange?: (model: string) => void;
 }
@@ -35,7 +35,7 @@ export function SettingsModal({
   onClose,
   onStartTour,
   onOpenWrf,
-  forecastModel = "gfs",
+  forecastModel = "auto",
   onForecastModelChange,
 }: SettingsModalProps) {
   const [apiUrl, setApiUrlState] = useState(getApiBaseUrl());
@@ -316,6 +316,27 @@ export function SettingsModal({
                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
               </button>
             )}
+            {onOpenWrf && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenWrf("status");
+                }}
+                className="flex w-full items-center gap-3 rounded-xl border border-primary/30 bg-primary/10 p-3 text-left transition-colors hover:bg-primary/20"
+              >
+                <Activity className="h-5 w-5 shrink-0 text-primary" />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-mono text-xs font-bold text-foreground">
+                    Server status
+                  </span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    GFS download, terrain data and the WRF queue, live.
+                  </span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+              </button>
+            )}
           </div>
 
           {/* User Preferences Card */}
@@ -333,32 +354,30 @@ export function SettingsModal({
                 <div>
                   <span className="text-foreground font-semibold block">Forecast Model</span>
                   <span className="text-[10px] text-muted-foreground">
-                    Default numerical weather prediction source
+                    Auto uses the best WRF run where one covers the pin, else GFS
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.06] p-1 border border-white/15 w-full sm:w-auto">
-                  <button
-                    type="button"
-                    onClick={() => handleModelChange("gfs")}
-                    className={`py-1.5 px-3 rounded-lg text-xs font-mono transition-all text-center ${
-                      modelPref === "gfs"
-                        ? "bg-primary text-primary-foreground font-bold shadow-sm"
-                        : "text-muted-foreground hover:text-foreground hover:bg-white/10"
-                    }`}
-                  >
-                    GFS (0.25°)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleModelChange("ifs")}
-                    className={`py-1.5 px-3 rounded-lg text-xs font-mono transition-all text-center ${
-                      modelPref === "ifs"
-                        ? "bg-primary text-primary-foreground font-bold shadow-sm"
-                        : "text-muted-foreground hover:text-foreground hover:bg-white/10"
-                    }`}
-                  >
-                    IFS (0.4°)
-                  </button>
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.06] p-1 border border-white/15 w-full sm:w-auto">
+                  {(
+                    [
+                      ["auto", "Auto"],
+                      ["gfs", "GFS 0.25°"],
+                      ["ifs", "IFS 0.25°"],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleModelChange(id)}
+                      className={`py-1.5 px-3 rounded-lg text-xs font-mono transition-all text-center ${
+                        modelPref === id
+                          ? "bg-primary text-primary-foreground font-bold shadow-sm"
+                          : "text-muted-foreground hover:text-foreground hover:bg-white/10"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
 

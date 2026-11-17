@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 STATE_PATH = os.path.join(cfg.DATA_DIR, "wrf_daily.json")
 LABEL = "daily"
+NAME_PREFIX = "Daily"
 # A 600 km parent at 6 km with the always-on ~2 km nest over the location.
 DOMAIN = dict(grid_dx_m=6000, e_we=100, e_sn=100, physics_suite="CONUS", seed_model="gfs")
 CYCLE_HOUR = 0               # the daily run starts from this GFS cycle
@@ -56,12 +57,23 @@ def load_location() -> Optional[Dict[str, Any]]:
         return None
 
 
-def save_location(lat: float, lon: float) -> Dict[str, Any]:
-    state = {
+def save_location(lat: float, lon: float, hours: Optional[int] = None, projection: Optional[str] = None,
+                  seed_model: Optional[str] = None, name_prefix: Optional[str] = None) -> Dict[str, Any]:
+    """Store the standing location. Options that are not given are left out, so they follow the
+    defaults (daily_hours(), auto projection, gfs) and older files without them keep working."""
+    state: Dict[str, Any] = {
         "center_lat": round(float(lat), 4),
         "center_lon": round(float(lon), 4),
         "set_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if hours is not None:
+        state["hours"] = int(hours)
+    if projection:
+        state["projection"] = projection.lower()
+    if seed_model:
+        state["seed_model"] = seed_model.lower()
+    if name_prefix:
+        state["name_prefix"] = name_prefix.strip()[:40]
     os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(STATE_PATH), prefix=".wrf_daily.")
     with os.fdopen(fd, "w") as f:
@@ -70,40 +82,89 @@ def save_location(lat: float, lon: float) -> Dict[str, Any]:
     return state
 
 
-def latest_cycle(now: Optional[dt.datetime] = None) -> dt.datetime:
-    """Today's CYCLE_HOUR cycle if NOMADS has it by now, else yesterday's."""
+def effective_hours(location: Dict[str, Any], s: Optional[cfg.WrfSettings] = None) -> int:
+    """The location's own `hours` if it has one, else the daily default (WRF_DAILY_HOURS)."""
+    return int(location["hours"]) if location.get("hours") else daily_hours(s)
+
+
+def with_defaults(location: Dict[str, Any], s: Optional[cfg.WrfSettings] = None) -> Dict[str, Any]:
+    """The stored location with every option filled in (what the API returns)."""
+    return {
+        **location,
+        "hours": effective_hours(location, s),
+        "projection": location.get("projection") or "auto",
+        "seed_model": location.get("seed_model") or "gfs",
+        "name_prefix": location.get("name_prefix") or NAME_PREFIX,
+    }
+
+
+def format_lat_lon(lat: float, lon: float) -> str:
+    return f"{abs(lat):.2f}°{'N' if lat >= 0 else 'S'} {abs(lon):.2f}°{'E' if lon >= 0 else 'W'}"
+
+
+def run_name(location: Dict[str, Any], cycle: dt.datetime) -> str:
+    prefix = location.get("name_prefix") or NAME_PREFIX
+    return (f"{prefix} · {format_lat_lon(float(location['center_lat']), float(location['center_lon']))}"
+            f" · {cycle.day} {cycle:%b}")
+
+
+# Hours after the cycle time when its first day is online: NOMADS for GFS, data.ecmwf.int for IFS.
+SEED_PUBLISHED_AFTER_H = {"gfs": PUBLISHED_AFTER_H, "ifs": 8.0}
+
+
+def latest_cycle(now: Optional[dt.datetime] = None, seed: str = "gfs") -> dt.datetime:
+    """Today's CYCLE_HOUR cycle if its source has it by now, else yesterday's."""
     now = now or dt.datetime.now(dt.timezone.utc)
     cycle = now.replace(hour=CYCLE_HOUR, minute=0, second=0, microsecond=0)
-    if cycle > now or (now - cycle).total_seconds() < PUBLISHED_AFTER_H * 3600:
+    after = SEED_PUBLISHED_AFTER_H.get((seed or "gfs").lower(), PUBLISHED_AFTER_H)
+    if cycle > now or (now - cycle).total_seconds() < after * 3600:
         cycle -= dt.timedelta(days=1)
     return cycle
 
 
-def build_config(location: Dict[str, Any], cycle: dt.datetime, hours: int) -> Dict[str, Any]:
+def build_config(location: Dict[str, Any], cycle: dt.datetime, hours: Optional[int] = None) -> Dict[str, Any]:
+    hours = hours or effective_hours(location)
     return {
         **DOMAIN,
+        "seed_model": location.get("seed_model") or DOMAIN["seed_model"],
+        "projection": location.get("projection") or "auto",
         "center_lat": float(location["center_lat"]),
         "center_lon": float(location["center_lon"]),
         "start_time": cycle,
         "end_time": cycle + dt.timedelta(hours=hours),
         "label": LABEL,
+        "name": run_name(location, cycle),
         "nest": True,
     }
 
 
 def _same_place(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+    """Does run config `a` match location `b` (place and options)? Options a run lacks (older
+    runs) count as the defaults."""
+    run_hours = a.get("duration_h")
+    if run_hours is None and a.get("start_time") and a.get("end_time"):
+        try:
+            run_hours = int((dt.datetime.fromisoformat(str(a["end_time"])) -
+                             dt.datetime.fromisoformat(str(a["start_time"]))).total_seconds() // 3600)
+        except ValueError:
+            run_hours = None
     return (abs(float(a.get("center_lat", 1e9)) - float(b["center_lat"])) < 1e-4
-            and abs(float(a.get("center_lon", 1e9)) - float(b["center_lon"])) < 1e-4)
+            and abs(float(a.get("center_lon", 1e9)) - float(b["center_lon"])) < 1e-4
+            and (a.get("projection") or "auto") == (b.get("projection") or "auto")
+            and (a.get("seed_model") or "gfs") == (b.get("seed_model") or "gfs")
+            and (run_hours is None or run_hours == effective_hours(b)))
 
 
 def _daily_runs(db) -> list:
     return [r for r in db.query(WrfRuns).all() if (r.config or {}).get("label") == LABEL]
 
 
-def validate_location(lat: float, lon: float) -> list:
-    """Problems with running the daily domain at this place (empty when it is fine)."""
+def validate_location(lat: float, lon: float, hours: Optional[int] = None, projection: Optional[str] = None,
+                      seed_model: Optional[str] = None) -> list:
+    """Problems with running the daily domain at this place with these options (empty when fine)."""
     s = cfg.load()
-    probe = build_config({"center_lat": lat, "center_lon": lon}, latest_cycle(), daily_hours(s))
+    loc = {"center_lat": lat, "center_lon": lon, "hours": hours, "projection": projection, "seed_model": seed_model}
+    probe = build_config(loc, latest_cycle(seed=seed_model or "gfs"), effective_hours(loc, s))
     return validation.validate(probe, s)
 
 
@@ -117,7 +178,7 @@ def ensure_daily_run(now: Optional[dt.datetime] = None) -> Optional[str]:
     if location is None:
         return None
     s = cfg.load()
-    cycle = latest_cycle(now)
+    cycle = latest_cycle(now, location.get("seed_model") or "gfs")
     init = cycle.strftime("%Y%m%d%H")
     with SessionLocal() as db:
         for run in _daily_runs(db):
@@ -128,7 +189,8 @@ def ensure_daily_run(now: Optional[dt.datetime] = None) -> Optional[str]:
             if run.status == "QUEUED" and not _same_place(run.config or {}, location):
                 orchestrator.cancel_job(run.id)
 
-    config = build_config(location, cycle, daily_hours(s))
+    hours = effective_hours(location, s)
+    config = build_config(location, cycle, hours)
     errors = validation.validate(config, s)
     if errors:
         logger.error("Daily WRF run not queued: %s", "; ".join(errors))
@@ -138,7 +200,7 @@ def ensure_daily_run(now: Optional[dt.datetime] = None) -> Optional[str]:
         "id": job_id,
         "domain_id": f"daily_{location['center_lat']:.4f}_{location['center_lon']:.4f}",
         "init_time": init,
-        "duration_h": daily_hours(s),
+        "duration_h": hours,
     })
     orchestrator.submit_job(config)
     logger.info("Daily WRF run %s queued for %s at %s", job_id, init,
@@ -177,8 +239,8 @@ def status() -> Dict[str, Any]:
     with SessionLocal() as db:
         runs = sorted(_daily_runs(db), key=lambda r: r.init_time or "", reverse=True)
         return {
-            "location": load_location(),
-            "hours": daily_hours(),
+            "location": with_defaults(load_location()) if load_location() else None,
+            "hours": effective_hours(load_location() or {}),
             "cycle_hour": CYCLE_HOUR,
             "runs": [run_to_dict(r) for r in runs[:7]],
         }

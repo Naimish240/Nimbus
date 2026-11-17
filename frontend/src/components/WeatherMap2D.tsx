@@ -8,8 +8,18 @@ export type LatLon = { lat: number; lon: number };
 /** A WRF domain being planned: centre and size. Drawn as a box with a draggable centre. */
 export type DomainBox = { lat: number; lon: number; widthKm: number; heightKm: number };
 
+/** A completed WRF run's area (and its nest) drawn as thin outlines with a small name label. */
+export type RunOutline = {
+  id: string;
+  name: string;
+  /** [west, south, east, north] */
+  bbox: [number, number, number, number];
+  nest?: [number, number, number, number] | undefined;
+};
+
 type Props = {
   center: LatLon;
+  runs?: RunOutline[];
   /** When set, a click or a drag of the centre handle moves the domain instead of pinning a point. */
   domain?: DomainBox | null;
   onDomainMove?: (centre: LatLon) => void;
@@ -27,6 +37,7 @@ const OSM_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 export default function WeatherMap2D({
   center,
+  runs,
   domain,
   onDomainMove,
   selectedProfile,
@@ -151,6 +162,55 @@ export default function WeatherMap2D({
       handleRef.current = handle;
     });
   }, [domain?.lat, domain?.lon, domain?.widthKm, domain?.heightKm, Boolean(domain)]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Outlines of completed runs: thin and subtle; the nest is dashed. Never intercept clicks.
+  const runsKey = (runs ?? [])
+    .map((r) => `${r.id}|${r.name}|${r.bbox.join(",")}|${r.nest?.join(",") ?? ""}`)
+    .join(";");
+  useEffect(() => {
+    let layer: Leaflet.LayerGroup | null = null;
+    let cancelled = false;
+    import("leaflet").then((mod) => {
+      const L = ("default" in mod ? mod.default : mod) as typeof Leaflet;
+      const map = mapRef.current;
+      if (cancelled || !map || !runs?.length) return;
+      layer = L.layerGroup().addTo(map);
+      for (const r of runs) {
+        const box = (b: [number, number, number, number]): Leaflet.LatLngBoundsLiteral => [
+          [b[1], b[0]],
+          [b[3], b[2]],
+        ];
+        const rect = L.rectangle(box(r.bbox), {
+          color: "#7dd3fc",
+          weight: 1,
+          opacity: 0.7,
+          fill: false,
+          interactive: false,
+        }).addTo(layer);
+        rect.bindTooltip(r.name, {
+          permanent: true,
+          direction: "bottom",
+          className:
+            "!pointer-events-none !border-0 !bg-transparent !p-0 !font-mono !text-[10px] !text-sky-200/80 !shadow-none before:!hidden",
+        });
+        if (r.nest) {
+          L.rectangle(box(r.nest), {
+            color: "#7dd3fc",
+            weight: 1,
+            opacity: 0.6,
+            dashArray: "4 4",
+            fill: false,
+            interactive: false,
+          }).addTo(layer);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+      layer?.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runsKey]);
 
   // Update pinned marker on selectedProfile
   useEffect(() => {

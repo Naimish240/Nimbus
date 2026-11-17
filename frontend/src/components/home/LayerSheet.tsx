@@ -6,7 +6,8 @@ import { MapLegend } from "@/components/home/MapLegend";
 import { StepSlider } from "@/components/home/StepSlider";
 import type { LayerToggles, SliceAxis } from "@/components/globe/types";
 import type { WrfRun } from "@/lib/api-types";
-import { wrfSource, type Source } from "@/lib/sources";
+import { runName } from "@/lib/wrf";
+import { globalModelOf, isWrf, SOURCE_LABELS, wrfSource, type Source } from "@/lib/sources";
 import { stepLabel } from "@/lib/time";
 import {
   Select,
@@ -15,6 +16,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+
+const runLabel = (runs: WrfRun[], source: Source) =>
+  runName(runs.find((r) => wrfSource(r.id) === source) ?? { id: source.slice(4), name: null });
 
 export type SheetPage = 0 | 1 | 2; // 0 = timeline, 1 = camera, 2 = layers
 
@@ -126,15 +130,21 @@ export function LayerSheet({
                     <div>
                       <Select value={model} onValueChange={(v) => onModelChange(v as Source)}>
                         <SelectTrigger className="h-auto border-none bg-transparent p-0 font-mono text-sm font-bold text-foreground focus:ring-0">
-                          <SelectValue placeholder="Model" />
+                          <SelectValue placeholder="Source">
+                            {model === "auto"
+                              ? "Auto"
+                              : isWrf(model)
+                                ? `WRF · ${runLabel(runs, model)}`
+                                : SOURCE_LABELS[model]}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent className="bg-panel/90 backdrop-blur-2xl border-border/60 text-foreground">
-                          <SelectItem value="gfs">GFS (0.25°)</SelectItem>
-                          <SelectItem value="ifs">IFS (0.4°)</SelectItem>
+                          <SelectItem value="auto">{SOURCE_LABELS.auto}</SelectItem>
+                          <SelectItem value="gfs">{SOURCE_LABELS.gfs}</SelectItem>
+                          <SelectItem value="ifs">{SOURCE_LABELS.ifs}</SelectItem>
                           {runs.map((r) => (
                             <SelectItem key={r.id} value={wrfSource(r.id)}>
-                              WRF{" "}
-                              {r.label || `${r.e_we}×${r.e_sn} @ ${(r.grid_dx_m ?? 0) / 1000} km`}
+                              WRF · {runName(r)}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -166,7 +176,7 @@ export function LayerSheet({
                   />
                   <DataStamp
                     className="mt-1.5 block px-1"
-                    model={model.startsWith("wrf") ? "wrf" : model}
+                    model={isWrf(model) ? "wrf" : globalModelOf(model)}
                     initTime={initTime}
                     validTime={validTime}
                     error={dataError}

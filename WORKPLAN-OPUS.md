@@ -182,3 +182,22 @@ Done: the rainbow appears in the rain shaft, is occluded by clouds in front of i
 visibly light their clouds from the inside with soft diffuse illumination, and the phone preset caps
 simultaneous lightning lights to 2 with no memory churn. Fallbacks are preserved when the volumetric
 renderer is inactive.
+
+---
+
+# Phase 2 (owner approved 2026-11-17): run options, multiple runs, status
+
+## O11: polar stereographic in the 3D renderer
+- [ ] fitGridMapping + shader mapping for polar stereographic, checked against a polar WRF volume.
+
+## O12: IFS as a WRF seed (after S11-S13)
+- [ ] Downloader for the run's area (ECMWF open data, 0.25°, 13 pressure levels, surface and soil),
+      Vtable for ungrib, staging + verification as for GFS, validation accepts `ifs`.
+- [ ] A real IFS-seeded run passes check_wrfout.
+
+## O13: review and real-run verification
+- [ ] Review S11-S14. Real short runs: Mercator, polar, IFS. Then S15.
+
+## O14: IFS 3D volumes (owner, 2026-11-17)
+- [ ] /volume/ifs from IFS open data: 13 pressure levels; clouds diagnosed from RH (no cloud
+      water in open data), labelled as estimated.

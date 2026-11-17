@@ -5,7 +5,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from database.database import get_db
@@ -31,6 +31,14 @@ class WRFSubmitRequest(BaseModel):
     e_sn: int = 100
     start_time: dt.datetime
     end_time: dt.datetime
+    projection: str = "auto"  # auto | lambert | mercator | polar
+    name: Optional[str] = Field(default=None, max_length=80)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, v):
+        v = v.strip() if v else v
+        return v or None
 
 
 def _iso(t: Optional[dt.datetime]) -> Optional[str]:
@@ -39,11 +47,24 @@ def _iso(t: Optional[dt.datetime]) -> Optional[str]:
     return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _projection_used(cfg: Dict[str, Any]) -> Optional[str]:
+    """The projection the run actually uses (what "auto" resolved to)."""
+    from wrf.namelist_generator import resolve_projection
+
+    try:
+        return resolve_projection(float(cfg["center_lat"]), cfg.get("projection") or "auto")
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def run_to_dict(run: WrfRuns) -> Dict[str, Any]:
     cfg = run.config or {}
     return {
         "id": run.id,
         "label": cfg.get("label"),
+        "name": run.name or cfg.get("name"),
+        "projection": cfg.get("projection") or "auto",
+        "projection_used": _projection_used(cfg),
         "domain_id": run.domain_id,
         "status": run.status,
         "progress": run.progress,
@@ -78,6 +99,7 @@ async def get_limits():
         "max_active": s.max_active,
         "cycle_hours": [0, 6, 12, 18],
         "max_age_days": validation.NOMADS_KEEPS_DAYS,
+        "max_age_days_by_seed": validation.SEED_KEEPS_DAYS,
     }
 
 
@@ -105,6 +127,8 @@ async def submit_wrf_run(request: WRFSubmitRequest, db: Session = Depends(get_db
         "e_sn": request.e_sn,
         "start_time": start,
         "end_time": end,
+        "projection": request.projection.lower(),
+        "name": request.name,
     }
     errors = validation.validate(config, s)
     if errors:
@@ -132,8 +156,13 @@ async def submit_wrf_run(request: WRFSubmitRequest, db: Session = Depends(get_db
 
 
 class DailyLocation(BaseModel):
+    """Omitted options fall back to their defaults (they are replaced, not kept from before)."""
     center_lat: float = Field(ge=-70, le=70)
     center_lon: float = Field(ge=-180, le=180)
+    hours: Optional[int] = Field(default=None, ge=3, le=240)  # 3 h steps, up to WRF_MAX_HOURS
+    projection: Optional[str] = None  # auto | lambert | mercator | polar
+    seed_model: Optional[str] = None  # gfs
+    name_prefix: Optional[str] = Field(default=None, max_length=40)
 
 
 @router.get("/daily")
@@ -150,12 +179,13 @@ async def set_daily_location(req: DailyLocation):
     until a new location is sent; a run for today's cycle is queued straight away."""
     from wrf import daily
 
-    errors = daily.validate_location(req.center_lat, req.center_lon)
+    errors = daily.validate_location(req.center_lat, req.center_lon, req.hours, req.projection, req.seed_model)
     if errors:
         raise HTTPException(status_code=400, detail="; ".join(errors))
-    state = daily.save_location(req.center_lat, req.center_lon)
+    state = daily.save_location(req.center_lat, req.center_lon, req.hours, req.projection,
+                                req.seed_model, req.name_prefix)
     job_id = daily.ensure_daily_run()
-    return {"location": state, "job_id": job_id}
+    return {"location": daily.with_defaults(state), "job_id": job_id}
 
 
 @router.get("/domains")
@@ -221,16 +251,26 @@ def volume_time(path: str) -> dt.datetime:
     return dt.datetime.strptime(m.group(1), "%Y%m%dT%H%M").replace(tzinfo=dt.timezone.utc)
 
 
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
 @router.get("/runs")
 async def list_completed_runs(db: Session = Depends(get_db)):
-    """Completed runs with their valid times and map extent, for the model selector."""
+    """Completed runs that are still valid (their last valid time is not past) with their valid
+    times and map extent, for the model selector. Expired runs are deleted by a scheduler job and
+    are never listed."""
     from volume import format as vf
+
+    now = _now()
 
     out = []
     runs = db.query(WrfRuns).filter(WrfRuns.status == "COMPLETED").order_by(WrfRuns.finished_at.desc()).all()
     for run in runs:
         files = volume_files(run.id)
         if not files:
+            continue
+        if volume_time(files[-1]) < now:
             continue
         header, _ = vf.read(files[0])
         d = run_to_dict(run)

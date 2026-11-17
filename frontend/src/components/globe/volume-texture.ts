@@ -120,7 +120,8 @@ export function buildVolumeAtlas(v: Volume, maxColumns = 1 << 14): VolumeAtlas |
 
 /** Map projection used by the shader to turn longitude/latitude into a projected (x, y), plus
  *  the affine map from (x, y) to fractional grid indices (i, j), fitted to the volume's own
- *  lat/lon fields. Mode 0: lat/lon degrees, 1: Lambert conformal, 2: Mercator. */
+ *  lat/lon fields. Mode 0: lat/lon degrees, 1: Lambert conformal, 2: Mercator, 3: polar
+ *  stereographic (n = +1 north, -1 south). */
 export interface GridMapping {
   mode: number;
   n: number;
@@ -151,6 +152,12 @@ export function project(
     const rho = m.F / Math.pow(Math.tan(Math.PI / 4 + lat / 2), m.n);
     const th = m.n * dl;
     return [rho * Math.sin(th), -rho * Math.cos(th)];
+  }
+  if (m.mode === 3) {
+    // Polar stereographic about the pole of hemisphere n; WRF's scale (true latitude) and the
+    // grid's rotation are absorbed by the affine fit.
+    const rho = Math.tan(Math.PI / 4 - (m.n * lat) / 2);
+    return [rho * Math.sin(dl), -m.n * rho * Math.cos(dl)];
   }
   return [dl, Math.log(Math.tan(Math.PI / 4 + lat / 2))];
 }
@@ -185,7 +192,7 @@ function solve3(A: number[][], b: number[]): [number, number, number] | null {
 }
 
 /** Fit the mapping from the volume's lat/lon fields. Returns null for projections the shader
- *  does not handle (polar) or when the fit is off by more than a tenth of a cell. */
+ *  does not handle or when the fit is off by more than a tenth of a cell. */
 export function fitGridMapping(v: Volume, stride = 1): GridMapping | null {
   const proj = v.header.grid.projection;
   const lat = v.fields["lat"];
@@ -199,6 +206,13 @@ export function fitGridMapping(v: Volume, stride = 1): GridMapping | null {
     base = { mode: 1, n, lon0: Number(proj["stand_lon"]) * D2R, F };
   } else if (proj.type === "mercator")
     base = { mode: 2, n: 0, lon0: Number(proj["stand_lon"]) * D2R, F: 0 };
+  else if (proj.type === "polar")
+    base = {
+      mode: 3,
+      n: Number(proj["truelat1"]) < 0 ? -1 : 1,
+      lon0: Number(proj["stand_lon"]) * D2R,
+      F: 0,
+    };
   else return null;
 
   // Least squares: i = a0 + a1 x + a2 y, j = b0 + b1 x + b2 y (indices in stored, strided units).

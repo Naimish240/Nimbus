@@ -7,6 +7,7 @@ from sqlalchemy.engine import Engine
 NEW_COLUMNS = {
     "wrf_runs": {
         "config": "JSON",
+        "name": "VARCHAR",
     },
 }
 

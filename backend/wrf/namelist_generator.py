@@ -73,14 +73,31 @@ def _pair(a: Any, b: Any = None) -> str:
     return f"{a}" if b is None else f"{a}, {b}"
 
 
-def choose_projection(lat: float) -> Dict[str, Any]:
-    """Map projection by latitude: Mercator in the tropics, Lambert at mid-latitudes, polar near the poles."""
+PROJECTIONS = ("auto", "lambert", "mercator", "polar")
+
+
+def resolve_projection(lat: float, kind: str = "auto") -> str:
+    """Name of the map projection: `kind` itself, or for "auto" the latitude rule."""
+    kind = (kind or "auto").lower()
+    if kind != "auto":
+        return kind
     if abs(lat) < 15:
+        return "mercator"
+    return "lambert" if abs(lat) < 70 else "polar"
+
+
+def choose_projection(lat: float, kind: str = "auto") -> Dict[str, Any]:
+    """Map projection settings. "auto": Mercator in the tropics, Lambert at mid-latitudes, polar
+    near the poles; or the explicitly requested one (validation limits where each is allowed)."""
+    name = resolve_projection(lat, kind)
+    if name == "mercator":
         return dict(map_proj='mercator', truelat1=lat, truelat2=0.0)
-    if abs(lat) < 70:
+    if name == "lambert":
         # A tangent cone at the domain centre keeps map-scale factors close to 1 over a small domain.
         return dict(map_proj='lambert', truelat1=lat, truelat2=lat)
-    return dict(map_proj='polar', truelat1=lat, truelat2=0.0)
+    if name == "polar":
+        return dict(map_proj='polar', truelat1=lat, truelat2=0.0)
+    raise ValueError(f"unknown projection {kind!r}")
 
 
 def _common(config: Dict[str, Any]) -> Dict[str, Any]:
@@ -103,7 +120,7 @@ def _common(config: Dict[str, Any]) -> Dict[str, Any]:
 
 def generate_namelist_wps(config: Dict[str, Any]) -> str:
     c = _common(config)
-    proj = choose_projection(c['lat'])
+    proj = choose_projection(c['lat'], config.get('projection', 'auto'))
     geog_path = config.get('wps_geog_path', '/home/wrfuser/terrestrial_data/WPS_GEOG_LOW_RES/')
     geog_res = config.get('geog_data_res', 'lowres')
     fmt = '%Y-%m-%d_%H:%M:%S'

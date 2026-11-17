@@ -3,9 +3,10 @@ took 14.5 min for 6 h on 4 cores, about 2.4 min per forecast hour) and from sett
 from __future__ import annotations
 
 import datetime as dt
+import math
 from typing import Any, Dict, List
 
-from wrf.namelist_generator import PHYSICS_PRESETS, nest_layout
+from wrf.namelist_generator import PHYSICS_PRESETS, PROJECTIONS, nest_layout
 from wrf.settings import WrfSettings
 
 MIN_DX_M, MAX_DX_M = 3000, 27000
@@ -13,11 +14,26 @@ MIN_POINTS_SIDE, MAX_POINTS_SIDE = 30, 200
 INTERVAL_H = 3  # spacing of the staged GFS files
 GFS_CYCLE_HOURS = 6
 NOMADS_KEEPS_DAYS = 9
+# ECMWF open data (data.ecmwf.int) keeps about 3 days of cycles online.
+ECMWF_KEEPS_DAYS = 3
+SEED_KEEPS_DAYS = {"gfs": NOMADS_KEEPS_DAYS, "ifs": ECMWF_KEEPS_DAYS}
 PAD_DEG = 5.0  # input is fetched this far beyond the domain
 
 
 def domain_half_width_deg(dx_m: int, n: int) -> float:
     return dx_m * n / 2 / 111_320.0
+
+
+def input_radius_deg(lat: float, dx_m: int, e_we: int, e_sn: int) -> tuple[float, float]:
+    """(latitude, longitude) half-sizes, in degrees, of the input area a domain needs: its corners
+    (half a diagonal) plus PAD_DEG. A degree of longitude shrinks with cos(latitude), so away from
+    the equator the area is much wider in longitude than in latitude (at 65 N a 900 km domain spans
+    about 19 deg of longitude); sizing it as a square in degrees left the corners without input."""
+    half_deg = max(domain_half_width_deg(dx_m, e_we), domain_half_width_deg(dx_m, e_sn)) * math.sqrt(2)
+    r_lat = half_deg + PAD_DEG
+    edge = min(abs(lat) + r_lat, 85.0)              # the most poleward latitude of the area
+    r_lon = min(half_deg / math.cos(math.radians(edge)) + PAD_DEG, 180.0)
+    return r_lat, r_lon
 
 
 def estimate_minutes(dx_m: int, e_we: int, e_sn: int, hours: int, nest: bool = True) -> float:
@@ -46,15 +62,17 @@ def validate(config: Dict[str, Any], s: WrfSettings, now: dt.datetime | None = N
     if end.tzinfo is None:
         end = end.replace(tzinfo=dt.timezone.utc)
 
-    if config.get("seed_model", "gfs").lower() != "gfs":
-        errors.append("seed_model must be 'gfs' (IFS is not supported as a WRF seed yet)")
+    seed = str(config.get("seed_model") or "gfs").lower()
+    if seed not in SEED_KEEPS_DAYS:
+        errors.append("seed_model must be 'gfs' or 'ifs'")
     if config.get("physics_suite", "CONUS") not in PHYSICS_PRESETS:
         errors.append(f"physics_suite must be one of {', '.join(PHYSICS_PRESETS)}")
 
     if start.minute or start.second or start.hour % GFS_CYCLE_HOURS:
         errors.append("start_time must be a GFS cycle: 00, 06, 12 or 18 UTC on the hour")
-    if start < now - dt.timedelta(days=NOMADS_KEEPS_DAYS):
-        errors.append(f"start_time is older than {NOMADS_KEEPS_DAYS} days; GFS input is no longer available")
+    keeps = SEED_KEEPS_DAYS.get(seed, NOMADS_KEEPS_DAYS)
+    if start < now - dt.timedelta(days=keeps):
+        errors.append(f"start_time is older than {keeps:g} days; {seed.upper()} input is no longer available")
 
     hours = (end - start).total_seconds() / 3600
     if hours <= 0:
@@ -82,10 +100,21 @@ def validate(config: Dict[str, Any], s: WrfSettings, now: dt.datetime | None = N
     lat, lon = float(config["center_lat"]), float(config["center_lon"])
     if not -70 <= lat <= 70:
         errors.append("center_lat must be between -70 and 70")
+    projection = str(config.get("projection") or "auto").lower()
+    if projection not in PROJECTIONS:
+        errors.append(f"projection must be one of {', '.join(PROJECTIONS)}")
+    elif projection == "mercator" and abs(lat) > 60:
+        errors.append("the Mercator projection distorts too much beyond 60 degrees latitude; use lambert or polar")
+    elif projection == "polar" and abs(lat) < 30:
+        errors.append("the polar projection is only suitable within 30 degrees of a pole (|latitude| 30 or more); "
+                      "use lambert or mercator")
+    name = config.get("name")
+    if name is not None and len(str(name)) > 80:
+        errors.append("name is limited to 80 characters")
     if not -180 <= lon <= 180:
         errors.append("center_lon must be between -180 and 180")
     else:
-        r = max(domain_half_width_deg(dx, we), domain_half_width_deg(dx, sn)) + PAD_DEG
+        _, r = input_radius_deg(float(config["center_lat"]), dx, we, sn)
         if (lon % 360) - r < 0 or (lon % 360) + r > 360:
             errors.append("domains whose input area crosses the 0 degree meridian are not supported yet")
     return errors

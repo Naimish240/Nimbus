@@ -505,3 +505,63 @@ Progress 2026-11-15 (Sonnet), partly done:
   JavaScript plus 7 MB of assets larger, which also goes into the APK.
 - Held, as above: UI deletion and the `/settings` route. Google Fonts are also still loaded from the network (system fonts are the fallback).
 
+
+---
+
+# Phase 2 (owner approved 2026-11-17): run options, multiple runs, status
+
+Shared order with Opus (see WORKPLAN-OPUS.md, phase 2). Run by subagents. Do NOT commit; Opus
+reviews and commits. Backend tests: `cd backend && env/bin/python -m pytest -q`. Frontend:
+`cd frontend && npx tsc --noEmit -p . && npx eslint src && npx vitest run`.
+
+## S11: wait for and verify every input file before WRF starts (backend)
+
+- [x] Before the container starts, every input hour the run needs (start, then each 3 h boundary
+      to the end) is on disk. If NOMADS has not published the later hours yet, the run waits
+      ("waiting for input" in the run log), re-checking every 10 min, up to WRF_INPUT_WAIT_H (6 h);
+      then it fails with a message naming the missing hours. Cancelling while waiting works.
+- [x] Each file is checked: starts with `GRIB`, ends with `7777`, and its grid covers the domain
+      plus margin (eccodes). A bad file is deleted and fetched again once.
+- [x] Every step is written to the run log (orchestrator `_log`).
+
+## S12: projection choice (backend)
+
+- [x] `projection`: `auto` (today's latitude rule), `lambert`, `mercator`, `polar`, on the submit
+      request, the daily location, stored in the run config and returned by the API.
+- [x] Namelist uses it; validation refuses Mercator beyond |lat| 60 and polar within |lat| 30, with
+      the reason. Tests for each.
+
+## S13: run name, length, seed field, daily options (backend)
+
+- [x] `name` (max 80 chars) on submit; stored (DB column via database/migrate.py), in the API and in
+      the run log's first line. Daily runs: automatic name "Daily · <lat> <lon> · <date>".
+- [x] Run length: `hours` chosen per run (3 h steps, up to WRF_MAX_HOURS). The daily location also
+      stores `hours`, `projection`, `seed_model` (gfs only until Opus lands IFS; validation keeps
+      refusing ifs for now) and `name_prefix` optional.
+- [x] `GET /status` (public, read-only): GFS listener (cycle being fetched, hours on disk / 49,
+      complete, cycle being served, last and next check), IFS (latest cycle, files), terrain data
+      (ready, missing parts), WRF (queue: active/queued runs with progress, last finished run).
+
+## S14: app and website (frontend), after S11-S13
+
+- [x] WRF panel, New run and Daily tabs: name, hours, projection, seed (IFS disabled with "coming"
+      until the API accepts it).
+- [x] Runs list: name, area, times, seed, projection, resolution, status, "View in 3D" (camera to it).
+- [x] Source picker lists runs by name. Auto at a pin: finest covering run, then newest (daily or
+      not); same rule in /forecasts/point (backend routes/point.py), badges show the run name.
+- [x] 2D map: outlines of completed runs' areas.
+- [x] "Server status" view (WRF panel tab or Settings → Tools): data from GET /status, refreshing
+      every 30 s.
+- [x] Phone-size check of every new view.
+
+## S15: APK and commit (after Opus review)
+
+## S16: the selected source drives pin, forecast and 3D; expired runs deleted (owner, 2026-11-17)
+
+- [x] Source dropdown: "Auto" (default: best covering WRF run, else GFS — today's rule), "GFS",
+      "IFS", and each valid (not expired) completed WRF run by name. The choice drives the 3D
+      view, the pin details and the forecast screen, from the nearest grid points of that source.
+- [x] /forecasts/point?source=auto|gfs|ifs|wrf:<id>: GFS from point cubes, IFS from point cubes
+      built from data/IFS files (3-hourly), a WRF run from its volumes only. Labels per hour.
+- [x] Expired runs: a completed run whose end_time is in the past has its run dir and volumes
+      deleted (status EXPIRED); failed/cancelled runs' files deleted at once. Scheduler job.

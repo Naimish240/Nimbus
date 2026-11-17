@@ -8,10 +8,11 @@ describe("sources", () => {
     expect(isWrf(wrfSource("abc-123"))).toBe(true);
     expect(wrfRunId("wrf:abc-123")).toBe("abc-123");
   });
-  it("only restores a stored global model", () => {
+  it("only restores a stored global model; new users get auto", () => {
+    expect(parseSource("gfs")).toBe("gfs");
     expect(parseSource("ifs")).toBe("ifs");
-    expect(parseSource("wrf:x")).toBe("gfs");
-    expect(parseSource(null)).toBe("gfs");
+    expect(parseSource("wrf:x")).toBe("auto");
+    expect(parseSource(null)).toBe("auto");
   });
 });
 

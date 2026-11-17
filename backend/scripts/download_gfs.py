@@ -249,6 +249,7 @@ GFS_CYCLE = "00"
 HOURS = list(range(0, 49))
 FIRST_HOUR_AFTER_H = 3.25   # earliest time after 00Z worth asking NOMADS for f000
 _poll_lock = threading.Lock()
+last_check = None  # datetime (UTC) of the listener's latest tick, for GET /status
 
 
 def target_cycle(now=None):
@@ -338,7 +339,9 @@ def poll_gfs(now=None):
     Cheap when there is nothing to do (one HEAD request, or none once the cycle is complete)."""
     if not _poll_lock.acquire(blocking=False):
         return  # a tick is already downloading
+    global last_check
     try:
+        last_check = datetime.datetime.now(datetime.timezone.utc)
         setup()
         date_str, cycle = target_cycle(now)
         if cycle_complete(date_str, cycle):

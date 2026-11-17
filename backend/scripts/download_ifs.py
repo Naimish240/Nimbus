@@ -39,6 +39,14 @@ def cleanup_old_files():
         if os.stat(f).st_mtime < now - 7 * 86400:
             print(f"Deleting {f}")
             os.remove(f)
+    try:  # point cubes follow their GRIB files
+        import re
+        from utils import point_cube
+        keep = sorted({m.group(1) + m.group(2) for n in os.listdir(IFS_DIR)
+                       if (m := re.match(r"^(\d{8})(\d{2})0000-\d+h-oper-fc\.grib2$", n))})
+        point_cube.cleanup(IFS_DIR, keep)
+    except Exception as e:  # noqa: BLE001
+        print(f"Point cube cleanup failed (non-fatal): {e}")
 
 
 def get_ifs_cycle():
@@ -78,6 +86,15 @@ def get_forecast_steps(max_hours=48):
     return steps
 
 
+def _build_point_cube(grib_path):
+    """Surface fields of this hour as a point cube (forecast screen); never fails the download."""
+    try:
+        from utils import point_cube
+        point_cube.build_cube(grib_path)
+    except Exception as e:  # noqa: BLE001
+        print(f"    Point cube failed (non-fatal): {e}")
+
+
 def fetch_ifs_step(date_str, cycle, step):
     """
     Download a single IFS forecast step.
@@ -105,6 +122,7 @@ def fetch_ifs_step(date_str, cycle, step):
                 print(f"    Index generation failed (non-fatal): {idx_e}")
         else:
             print(f"    Index already exists, skipping download.")
+        _build_point_cube(out_file)
         return out_file
 
     print(f"  Downloading {file_name} ...")
@@ -124,6 +142,7 @@ def fetch_ifs_step(date_str, cycle, step):
         except Exception as idx_e:
             print(f"    Index generation failed (non-fatal): {idx_e}")
             
+        _build_point_cube(out_file)
         size_mb = os.path.getsize(out_file) / (1024 * 1024)
         print(f"    -> {size_mb:.1f} MB")
         return out_file

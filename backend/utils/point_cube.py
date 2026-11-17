@@ -36,24 +36,103 @@ _WANT = {
     ("cape", "surface", 0): ("cape", lambda v: v),
 }
 _GFS_RE = re.compile(r"^gfs_(\d{8})_t(\d{2})z_f(\d{3})\.grib2$")
+_IFS_RE = re.compile(r"^(\d{8})(\d{2})0000-(\d+)h-oper-fc\.grib2$")
+# IFS shortName -> field, conversion (2d -> rh2 and tp -> precip are derived below). IFS grids start
+# at longitude -180; cubes are stored from 0 like GFS's so sample() serves both.
+_IFS_WANT = {
+    "2t": ("t2", lambda v: v - 273.15),
+    "10u": ("u10", lambda v: v),
+    "10v": ("v10", lambda v: v),
+    "tprate": ("precip", lambda v: v * 3600.0),   # kg m-2 s-1 -> mm/h
+    "tcc": ("cloud", lambda v: v * 100.0),        # fraction -> %
+    "mucape": ("cape", lambda v: v),
+    "cape": ("cape", lambda v: v),
+}
 _build_lock = threading.Lock()
 
 
 def cube_path(grib_path: str) -> str:
-    """data/GFS/gfs_YYYYMMDD_tHHz_fFFF.grib2 -> data/GFS/points/YYYYMMDDHH/fFFF.f16"""
-    m = _GFS_RE.match(os.path.basename(grib_path))
-    if not m:
-        raise ValueError(f"not a GFS hour file: {grib_path}")
-    return os.path.join(os.path.dirname(grib_path), "points", m.group(1) + m.group(2), f"f{m.group(3)}.f16")
+    """data/GFS/gfs_YYYYMMDD_tHHz_fFFF.grib2 -> data/GFS/points/YYYYMMDDHH/fFFF.f16;
+    data/IFS/YYYYMMDDHH0000-<step>h-oper-fc.grib2 -> data/IFS/points/YYYYMMDDHH/fFFF.f16"""
+    name = os.path.basename(grib_path)
+    m = _GFS_RE.match(name)
+    if m:
+        cyc, hh = m.group(1) + m.group(2), int(m.group(3))
+    else:
+        m = _IFS_RE.match(name)
+        if not m:
+            raise ValueError(f"not a GFS or IFS hour file: {grib_path}")
+        cyc, hh = m.group(1) + m.group(2), int(m.group(3))
+    return os.path.join(os.path.dirname(grib_path), "points", cyc, f"f{hh:03d}.f16")
+
+
+def _is_hour_file(path: str) -> bool:
+    n = os.path.basename(path)
+    return bool(_GFS_RE.match(n) or _IFS_RE.match(n))
+
+
+def _read_ifs(grib_path: str) -> dict:
+    """Raw IFS fields of one file by shortName, reordered to lon 0..359.75 (rows lat 90 -> -90)."""
+    import eccodes
+
+    out = {}
+    with open(grib_path, "rb") as fh:
+        while True:
+            g = eccodes.codes_grib_new_from_file(fh)
+            if g is None:
+                break
+            try:
+                name = eccodes.codes_get(g, "shortName")
+                if name in ("2t", "2d", "10u", "10v", "tprate", "tp", "tcc", "mucape", "cape") and name not in out:
+                    if (eccodes.codes_get(g, "Nj"), eccodes.codes_get(g, "Ni")) == (NLAT, NLON):
+                        v = eccodes.codes_get_values(g).reshape(NLAT, NLON)
+                        if eccodes.codes_get(g, "latitudeOfFirstGridPointInDegrees") < 0:
+                            v = v[::-1]  # south-first -> north-first
+                        first_lon = eccodes.codes_get(g, "longitudeOfFirstGridPointInDegrees")
+                        out[name] = np.roll(v, -int(round(((first_lon % 360.0) / 0.25))), axis=1)
+            finally:
+                eccodes.codes_release(g)
+    return out
+
+
+def _build_ifs_cube(grib_path: str, out: str) -> Optional[str]:
+    raw = _read_ifs(grib_path)
+    cube = np.full((len(FIELDS), NLAT, NLON), np.nan, dtype=np.float32)
+    have = False
+    for short, (name, conv) in _IFS_WANT.items():
+        if short in raw and np.isnan(cube[FIELDS.index(name)]).all():
+            cube[FIELDS.index(name)] = conv(raw[short])
+            have = True
+    if "2t" in raw and "2d" in raw:  # relative humidity from the dewpoint (Magnus)
+        t, td = raw["2t"] - 273.15, raw["2d"] - 273.15
+        a, b = 17.625, 243.04
+        cube[FIELDS.index("rh2")] = np.clip(100.0 * np.exp(a * td / (b + td) - a * t / (b + t)), 0, 100)
+    if "tprate" not in raw and "tp" in raw:  # accumulated tp (m): difference to the previous step
+        m = _IFS_RE.match(os.path.basename(grib_path))
+        step = int(m.group(3))
+        prev = os.path.join(os.path.dirname(grib_path), f"{m.group(1)}{m.group(2)}0000-{step - 3}h-oper-fc.grib2")
+        if step >= 3 and os.path.exists(prev):
+            p = _read_ifs(prev).get("tp")
+            if p is not None:
+                cube[FIELDS.index("precip")] = np.maximum(raw["tp"] - p, 0) * 1000.0 / 3.0
+    if not have:
+        return None
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    tmp = f"{out}.{os.getpid()}.part"
+    cube.astype(np.float16).tofile(tmp)
+    os.replace(tmp, out)
+    return out
 
 
 def build_cube(grib_path: str) -> Optional[str]:
-    """Extract the surface fields of one GFS hour into its point cube. Missing fields are NaN."""
+    """Extract the surface fields of one GFS or IFS hour into its point cube. Missing fields are NaN."""
     import eccodes
 
     out = cube_path(grib_path)
     if os.path.exists(out):
         return out
+    if _IFS_RE.match(os.path.basename(grib_path)):
+        return _build_ifs_cube(grib_path, out)
     cube = np.full((len(FIELDS), NLAT, NLON), np.nan, dtype=np.float32)
     seen = set()
     with open(grib_path, "rb") as fh:
@@ -82,7 +161,7 @@ def build_cube(grib_path: str) -> Optional[str]:
 
 def ensure_cubes(grib_paths: List[str], workers: int = 4) -> None:
     """Build every missing cube (in parallel); used after a download and lazily by the API."""
-    todo = [p for p in grib_paths if _GFS_RE.match(os.path.basename(p)) and not os.path.exists(cube_path(p))]
+    todo = [p for p in grib_paths if _is_hour_file(p) and not os.path.exists(cube_path(p))]
     if not todo:
         return
     with _build_lock, ThreadPoolExecutor(max_workers=workers) as ex:

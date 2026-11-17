@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { timesQuery } from "@/lib/api";
 import type { WrfRun } from "@/lib/api-types";
-import { isWrf, type Source } from "@/lib/sources";
+import { globalModelOf, isWrf, type Source } from "@/lib/sources";
 
 const WINDOW_HOURS = 24;
 
@@ -33,7 +33,7 @@ function localFallback(): Date[] {
 export function useTimeline(model: Source, run?: WrfRun): Timeline {
   // A WRF run has no /times endpoint (its list of valid times arrives with /wrf/runs), and every
   // time in it has a volume. The global models are never queried with "wrf:..." as their name.
-  const q = useQuery({ ...timesQuery(isWrf(model) ? "gfs" : model), enabled: !isWrf(model) });
+  const q = useQuery({ ...timesQuery(globalModelOf(model)), enabled: !isWrf(model) });
   const runTimes = run?.valid_times;
   return useMemo(() => {
     if (isWrf(model)) {
