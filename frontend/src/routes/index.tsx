@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { Capacitor } from "@capacitor/core";
 import { AppHeader } from "@/components/home/AppHeader";
 import { HowToPanel } from "@/components/home/HowToPanel";
 import { LayerSheet, type SheetPage } from "@/components/home/LayerSheet";
@@ -31,10 +32,13 @@ import { fmtDx, fmtSize, framingRange, runName, type WrfDraft } from "@/lib/wrf"
 import { useWrfPlan } from "@/hooks/use-wrf-plan";
 import { WrfPanel, type WrfTab } from "@/components/home/WrfPanel";
 import { ForecastPanel } from "@/components/home/ForecastPanel";
+import { StepSlider } from "@/components/home/StepSlider";
+import { solarPosition } from "@/lib/sun";
 import { boxAround, surfaceFromGrid, surfaceFromVolume } from "@/lib/fields";
 import { DEFAULT_CAMERA } from "@/components/globe/scene";
 import type { SliceAxis } from "@/components/globe/types";
-import { formatClock, formatDay } from "@/lib/time";
+import { formatClock, formatDay, nearestIndex, stepOffsets } from "@/lib/time";
+import { SkyAlerts, syncAlerts } from "@/lib/sky-alerts";
 import { startAppWalkthrough } from "@/lib/walkthrough";
 
 const WeatherGlobe = lazy(() => import("@/components/WeatherGlobe"));
@@ -96,7 +100,9 @@ function AtmosphericFinder() {
     }
   }, [navigate, searchParams?.settings]);
 
-  const [index, setIndex] = useState(0);
+  /** The chosen valid time (ms); null is the first step, "Now". A time rather than an index, so the
+   *  choice survives a change of the timeline (another place, a run that ended). */
+  const [selectedMs, setSelectedMs] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [, setFeature] = useState<WeatherFeature | null>(null);
 
@@ -118,6 +124,10 @@ function AtmosphericFinder() {
   const [exaggeration, setExaggeration] = useState(1);
   const [sliceAxis, setSliceAxis] = useState<SliceAxis>("we");
   const [view, setView] = useState<"2d" | "3d">("2d");
+  /** Looking around from the ground at the pin (3D), facing this way at first. */
+  const [stand, setStand] = useState<{ heading: number } | null>(null);
+  /** Raised to rebuild an open 3D view at another place. */
+  const [globeKey, setGlobeKey] = useState(0);
   const [bottomPage, setBottomPage] = useState<SheetPage>(0);
 
   const [mobilePinTab, setMobilePinTab] = useState<PinTab>("overview");
@@ -186,7 +196,7 @@ function AtmosphericFinder() {
 
   const handleModelChange = (model: Source) => {
     setForecastModel(model);
-    setIndex(0);
+    setSelectedMs(null);
     if (isWrf(model)) {
       const r = runs.find((x) => x.id === wrfRunId(model));
       if (r) frameRun(r);
@@ -202,19 +212,33 @@ function AtmosphericFinder() {
   const openRun = (runId: string) => {
     const r = runs.find((x) => x.id === runId);
     setForecastModel(wrfSource(runId));
-    setIndex(0);
+    setSelectedMs(null);
     setView("3d");
     setWrfOpen(false);
     if (r) frameRun(r);
   };
 
   // ── Time ─────────────────────────────────────────────────────────────────
-  const timeline = useTimeline(forecastModel, run);
+  // Active focal coordinate: pinned point in 2D or active focal coordinate in 3D
+  const activeCoord = selectedProfile || location;
+  // On Auto, the steps between GFS hours come from the runs that cover the place. Joined to a string
+  // so that an unchanged list keeps the timeline.
+  const autoTimesKey =
+    forecastModel === "auto"
+      ? runs
+          .filter((r) => r.bbox !== undefined && insideBbox(r.bbox, activeCoord))
+          .flatMap((r) => r.valid_times ?? [])
+          .join()
+      : "";
+  const autoTimes = useMemo(() => (autoTimesKey ? autoTimesKey.split(",") : []), [autoTimesKey]);
+  const timeline = useTimeline(forecastModel, run, autoTimes);
   const count = timeline.times.length;
-  const safeIndex = Math.min(index, count - 1);
-  useEffect(() => {
-    if (index !== safeIndex) setIndex(safeIndex);
-  }, [index, safeIndex]);
+  const safeIndex = selectedMs === null ? 0 : nearestIndex(timeline.times, selectedMs);
+  const offsets = useMemo(() => stepOffsets(timeline.times), [timeline.times]);
+  const setIndex = useCallback(
+    (i: number) => setSelectedMs(i <= 0 ? null : (timeline.times[i]?.getTime() ?? null)),
+    [timeline.times],
+  );
 
   const currentTime = useMemo(
     () => timeline.times[safeIndex] ?? timeline.times[0] ?? new Date(),
@@ -227,18 +251,45 @@ function AtmosphericFinder() {
 
   useEffect(() => {
     if (!isPlaying) return;
-    const interval = setInterval(() => setIndex((prev) => (prev + 1) % Math.max(1, count)), 1800);
-    return () => clearInterval(interval);
-  }, [isPlaying, count]);
+    const id = setTimeout(() => setIndex((safeIndex + 1) % Math.max(1, count)), 1800);
+    return () => clearTimeout(id);
+  }, [isPlaying, count, safeIndex, setIndex]);
+
+  // ── Sky alerts ───────────────────────────────────────────────────────────
+  /** Show a place at a moment in 3D: standing there, facing `heading`, or from above when null. */
+  const openMoment = useCallback((p: LatLon, timeMs: number, heading: number | null) => {
+    setSettingsOpen(false);
+    setForecastOpen(false);
+    setWrfOpen(false);
+    setIsPlaying(false);
+    setForecastModel("auto");
+    setSelectedProfile(null);
+    setLocation({ lat: p.lat, lon: p.lon });
+    setSelectedMs(timeMs);
+    setStand(heading === null ? null : { heading });
+    setGlobeKey((k) => k + 1);
+    setView("3d");
+  }, []);
+  // A tapped notification opens its place and moment, looking at the event. Storms are shown from above.
+  useEffect(() => {
+    if (!Capacitor.isPluginAvailable("SkyAlerts")) return;
+    syncAlerts().catch(() => undefined);
+    const listener = SkyAlerts.addListener("alertOpened", (a) => {
+      openMoment(a, a.time_ms, a.type === "lightning" ? null : (a.look_deg ?? 0));
+    });
+    return () => void listener.then((l) => l.remove());
+  }, [openMoment]);
 
   // ── Data ─────────────────────────────────────────────────────────────────
-  // Active focal coordinate: pinned point in 2D or active focal coordinate in 3D
-  const activeCoord = selectedProfile || location;
   // Wait for the real valid times: the local stand-in list would ask for hours that may not exist.
   const ready = !timeline.isFallback;
   // The daily WRF run (owner's standing location) is used automatically wherever it covers the
   // pin at this time; everywhere else, for every user, GFS (interpolated at the pin) is shown.
   const targetMs = currentTime.getTime();
+  // GFS / IFS data for a WRF step between their hours: their nearest valid time.
+  const globalISO = (
+    timeline.globalTimes[nearestIndex(timeline.globalTimes, targetMs)] ?? currentTime
+  ).toISOString();
   const autoRun = useMemo(
     () => pickAutoRun(forecastModel, runs, activeCoord, targetMs),
     [forecastModel, runs, activeCoord, targetMs],
@@ -248,7 +299,7 @@ function AtmosphericFinder() {
   const useRun = Boolean(dataRunId);
 
   const profileQ = useQuery({
-    ...profileQuery(globalModel, activeCoord, targetISO),
+    ...profileQuery(globalModel, activeCoord, globalISO),
     enabled: ready && !onWrf,
   });
 
@@ -264,10 +315,10 @@ function AtmosphericFinder() {
   // IFS: its /times may not list volume hours (the volume is built on demand), so ask for every hour.
   const hasVolumeHour =
     onWrf ||
-    timeline.volumeTimes.has(targetISO) ||
+    timeline.volumeTimes.has(globalISO) ||
     (globalModel === "ifs" && timeline.volumeTimes.size === 0);
   const gfsVolumeQ = useQuery({
-    ...volumeQuery(globalModel, targetISO, box),
+    ...volumeQuery(globalModel, globalISO, box),
     enabled: wantGfsVolume && hasVolumeHour,
   });
   const wantRun = ready && useRun && (view === "3d" || selectedProfile !== null);
@@ -305,7 +356,7 @@ function AtmosphericFinder() {
   const volumeNest = nests[0] ?? null;
   const volumeNest2 = nests[1] ?? null;
   const gridQ = useQuery({
-    ...gridQuery(globalModel, targetISO, box),
+    ...gridQuery(globalModel, globalISO, box),
     enabled: ready && view === "3d" && !onWrf && !volume && !gfsVolumeQ.isPending,
   });
   // The profile and the header come from the finest level that covers the pin (d03 > d02 > d01).
@@ -368,24 +419,32 @@ function AtmosphericFinder() {
       const t = timeline.times[safeIndex + k];
       if (!t) break;
       const iso = t.toISOString();
-      if (onWrf) {
-        void queryClient.prefetchQuery(wrfVolumeQuery(wrfId ?? "", iso));
-        continue;
+      if (wantRun && dataRun?.valid_times?.some((v) => Date.parse(v) === t.getTime())) {
+        for (const l of dataRun.levels ?? [{ domain: "d01" }]) {
+          void queryClient.prefetchQuery(
+            wrfVolumeQuery(dataRun.id, iso, l.domain as "d01" | "d02" | "d03"),
+          );
+        }
       }
-      void queryClient.prefetchQuery(profileQuery(globalModel, activeCoord, iso));
-      if (wantGfsVolume && timeline.volumeTimes.has(iso)) {
-        void queryClient.prefetchQuery(volumeQuery(globalModel, iso, box));
+      if (onWrf) continue;
+      const global =
+        timeline.globalTimes[nearestIndex(timeline.globalTimes, t.getTime())]?.toISOString() ?? iso;
+      void queryClient.prefetchQuery(profileQuery(globalModel, activeCoord, global));
+      if (wantGfsVolume && timeline.volumeTimes.has(global)) {
+        void queryClient.prefetchQuery(volumeQuery(globalModel, global, box));
       }
     }
   }, [
     queryClient,
     ready,
     timeline.times,
+    timeline.globalTimes,
     timeline.volumeTimes,
     safeIndex,
     globalModel,
     onWrf,
-    wrfId,
+    wantRun,
+    dataRun,
     activeCoord,
     wantGfsVolume,
     box,
@@ -445,6 +504,33 @@ function AtmosphericFinder() {
     });
   };
 
+  // From the ground only the sky counts: no heatmap, arrows or slice, and nothing stretched.
+  const sceneToggles = useMemo<LayerToggles>(
+    () =>
+      stand
+        ? {
+            ...layerToggles,
+            clouds: true,
+            rain: true,
+            temp: false,
+            humidity: false,
+            wind: false,
+            slice: false,
+          }
+        : layerToggles,
+    [stand, layerToggles],
+  );
+  const toggleStand = () => {
+    if (stand) return setStand(null);
+    // Face the sunrise or sunset while the sun is low, else the way the camera looks.
+    const sun = solarPosition(location.lat, location.lon, currentTime);
+    setStand({ heading: Math.abs(sun.elevation) < 10 ? sun.azimuth : azimuth });
+  };
+  const returnTo2D = () => {
+    setStand(null);
+    setView("2d");
+  };
+
   const timeText = useMemo(() => formatClock(currentTime), [currentTime]);
   const dateText = useMemo(() => formatDay(currentTime), [currentTime]);
   const dataError = volumeQ.error ?? gridQ.error ?? profileError ?? null;
@@ -492,14 +578,16 @@ function AtmosphericFinder() {
           </div>
         ) : (
           <WeatherGlobe
+            key={globeKey}
             ref={globeRef}
             currentTime={currentTime}
             pointWeather={profile}
-            layerToggles={layerToggles}
-            heatmapIntensity={heatmapIntensity}
-            exaggeration={exaggeration}
+            layerToggles={sceneToggles}
+            heatmapIntensity={stand ? 0 : heatmapIntensity}
+            exaggeration={stand ? 1 : exaggeration}
+            stand={stand}
             sliceAxis={sliceAxis}
-            showDomain={onWrf}
+            showDomain={onWrf && !stand}
             frame={frame}
             entry={location}
             data={sceneData}
@@ -526,7 +614,9 @@ function AtmosphericFinder() {
         location={location}
         source={pinSource}
         view={view}
-        onReturnTo2D={() => setView("2d")}
+        onReturnTo2D={returnTo2D}
+        standing={stand !== null}
+        onStand={toggleStand}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -546,7 +636,7 @@ function AtmosphericFinder() {
           mobileTab={mobilePinTab}
           index={safeIndex}
           count={count}
-          stepHours={timeline.stepHours}
+          offsets={offsets}
           isPlaying={isPlaying}
           timeText={timeText}
           dateText={dateText}
@@ -562,14 +652,30 @@ function AtmosphericFinder() {
         />
       )}
 
-      {view === "3d" && (
+      {view === "3d" && stand && (
+        <div className="glass-pill absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 mx-auto max-w-xl px-4 py-3">
+          <p className="mb-2 text-center text-xs text-foreground">
+            <span className="font-semibold">{timeText}</span>{" "}
+            <span className="text-muted-foreground">{dateText}</span>
+          </p>
+          <StepSlider
+            variant="sheet"
+            index={safeIndex}
+            count={count}
+            offsets={offsets}
+            onChange={setIndex}
+          />
+        </div>
+      )}
+
+      {view === "3d" && !stand && (
         <LayerSheet
           model={forecastModel}
           runs={runs}
           onModelChange={handleModelChange}
           index={safeIndex}
           count={count}
-          stepHours={timeline.stepHours}
+          offsets={offsets}
           timeText={timeText}
           dateText={dateText}
           onIndexChange={setIndex}
@@ -610,6 +716,16 @@ function AtmosphericFinder() {
           point={activeCoord}
           source={forecastModel}
           onClose={() => setForecastOpen(false)}
+          onPlace={(p) => {
+            setLocation(p);
+            setSelectedProfile(null);
+            if (view === "3d") setGlobeKey((k) => k + 1);
+          }}
+          onSpot={(s) => {
+            const at = Date.parse(s.time);
+            const sun = solarPosition(s.lat, s.lon, new Date(at));
+            openMoment(s, at, s.type === "rainbow" ? sun.antisolarAzimuth : sun.azimuth);
+          }}
         />
       )}
 
@@ -632,6 +748,7 @@ function AtmosphericFinder() {
 
       <SettingsModal
         open={settingsOpen}
+        mapPlace={activeCoord}
         onClose={handleCloseSettings}
         onOpenWrf={(tab) => {
           setForecastOpen(false);

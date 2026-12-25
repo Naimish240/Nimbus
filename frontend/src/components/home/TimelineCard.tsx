@@ -6,7 +6,7 @@ import { stepLabel } from "@/lib/time";
 export function TimelineCard({
   index,
   count,
-  stepHours,
+  offsets,
   isPlaying,
   timeText,
   dateText,
@@ -15,7 +15,8 @@ export function TimelineCard({
 }: {
   index: number;
   count: number;
-  stepHours: number;
+  /** Minutes from the first step to each step. */
+  offsets: number[];
   isPlaying: boolean;
   timeText: string;
   dateText: string;
@@ -39,7 +40,7 @@ export function TimelineCard({
             )}
           </button>
           <span className="font-bold text-foreground text-xs sm:text-sm">
-            {stepLabel(index, stepHours)} Forecast
+            {stepLabel(index, offsets)} Forecast
           </span>
         </div>
         <span className="text-[11px] sm:text-xs text-muted-foreground">
@@ -50,7 +51,7 @@ export function TimelineCard({
         variant="panel"
         index={index}
         count={count}
-        stepHours={stepHours}
+        offsets={offsets}
         onChange={onChange}
       />
     </div>

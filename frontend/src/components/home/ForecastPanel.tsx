@@ -24,7 +24,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { pointForecastQuery } from "@/lib/api";
-import type { LatLon, PointHour, PointSource } from "@/lib/api-types";
+import type { LatLon, NearbySpot, PointHour, PointSource } from "@/lib/api-types";
+import { NearbySpots } from "@/components/home/NearbySpots";
+import { MAX_PLACES, placeText, samePlace, savePlaces, usePlaces, withPlace } from "@/lib/places";
 import { isWrf, pointSourceParam, type Source } from "@/lib/sources";
 import {
   compass,
@@ -81,8 +83,14 @@ const SOURCE_STYLE: Record<PointSource, string> = {
 
 const LABEL = "font-mono text-[10px] uppercase tracking-widest text-muted-foreground";
 const deg = (t: number | null) => (t === null ? "–" : `${Math.round(t)}°`);
-const hourText = (iso: string) =>
-  new Date(Date.parse(iso)).toLocaleTimeString(undefined, { hour: "numeric" });
+/** "5 PM", or "5:30 PM" for a WRF step between hours. */
+const hourText = (iso: string) => {
+  const d = new Date(Date.parse(iso));
+  return d.toLocaleTimeString(
+    undefined,
+    d.getMinutes() ? { hour: "numeric", minute: "2-digit" } : { hour: "numeric" },
+  );
+};
 const kmh = (ms: number | null) => (ms === null ? "–" : `${Math.round(ms * 3.6)} km/h`);
 
 /** Which models the series uses, in order, as "WRF 2 km until 05:30, then GFS 0.25°". */
@@ -145,12 +153,20 @@ export function ForecastPanel({
   point,
   source = "auto",
   onClose,
+  onPlace,
+  onSpot,
 }: {
   point: LatLon;
   /** The source chosen in the model selector: auto, gfs, ifs or one WRF run. */
   source?: Source;
   onClose: () => void;
+  /** Go to a saved place. */
+  onPlace: (place: LatLon) => void;
+  /** Show a better spot nearby, at its time. */
+  onSpot: (spot: NearbySpot) => void;
 }) {
+  const places = usePlaces();
+  const saved = places.some((p) => samePlace(p, point));
   const q = useQuery(pointForecastQuery(point, pointSourceParam(source)));
   const data = q.data;
   const now = Date.now();
@@ -163,7 +179,9 @@ export function ForecastPanel({
     return {
       cur,
       cond: conditionOf(cur, data.lat, data.lon),
-      next: data.hours.slice(i, i + 25),
+      next: data.hours
+        .slice(i)
+        .filter((h) => Date.parse(h.time) <= Date.parse(cur.time) + 24 * 3_600_000),
       days: dailySummaries(data.hours, data.lat, data.lon, now),
       runs: sourceRuns(data.hours.slice(i)),
     };
@@ -182,7 +200,7 @@ export function ForecastPanel({
         <div className="min-w-0">
           <h2 className="font-mono text-sm font-bold uppercase tracking-wider">Forecast</h2>
           <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            {point.lat.toFixed(2)}°N {point.lon.toFixed(2)}°E
+            {placeText(point)}
           </p>
         </div>
         <button
@@ -193,6 +211,28 @@ export function ForecastPanel({
         >
           <X className="h-4 w-4" />
         </button>
+      </div>
+
+      <div className="flex shrink-0 gap-1.5 overflow-x-auto px-4 pt-3" aria-label="Saved places">
+        {places.map((p) => (
+          <button
+            key={`${p.lat},${p.lon}`}
+            type="button"
+            onClick={() => onPlace({ lat: p.lat, lon: p.lon })}
+            className={`shrink-0 rounded-full border px-3 py-1.5 text-xs ${samePlace(p, point) ? "border-primary/50 bg-primary/20 text-primary" : "border-white/15 bg-white/10 hover:bg-white/20"}`}
+          >
+            {p.name}
+          </button>
+        ))}
+        {!saved && places.length < MAX_PLACES && (
+          <button
+            type="button"
+            onClick={() => savePlaces(withPlace(places, point))}
+            className="shrink-0 rounded-full border border-dashed border-white/25 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+          >
+            + Save this place
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
@@ -241,6 +281,8 @@ export function ForecastPanel({
                 {dayTime(data.hours[data.hours.length - 1]!.time)}; there is no forecast outside it.
               </p>
             )}
+
+            <NearbySpots point={point} onGo={onSpot} />
 
             {/* Hourly */}
             <section className="rounded-2xl border border-white/10 bg-white/[0.06] p-3">

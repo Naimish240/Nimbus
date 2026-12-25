@@ -9,6 +9,12 @@ import {
 } from "react";
 import { loadCesium } from "@/lib/cesium-loader";
 import type { ProfileResponse } from "@/lib/api-types";
+import { StandHereView, type SkyMark } from "@/components/StandHereView";
+import { sightlines } from "@/components/globe/sightline";
+import { direction } from "@/lib/look";
+import { moonPosition } from "@/lib/moon";
+import { nightSky, seenThrough } from "@/lib/night-sky";
+import { solarPosition } from "@/lib/sun";
 import { GlobeTooltip, type GlobeTooltipHandle } from "@/components/globe/GlobeTooltip";
 import { createLayers } from "@/components/globe/layers";
 import { createViewer, DEFAULT_CAMERA, MAX_ZOOM_M, MIN_ZOOM_M } from "@/components/globe/scene";
@@ -52,6 +58,8 @@ type Props = {
   precipIntensity?: number | null;
   isSnow?: boolean;
   fogDensity?: number | null;
+  /** Look around from the ground at the pin, facing this way (degrees from north) at first. */
+  stand?: { heading: number } | null;
 };
 
 export type NavigationAction = "forward" | "back" | "left" | "right" | "up" | "down";
@@ -93,6 +101,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     precipIntensity = null,
     isSnow,
     fogDensity = null,
+    stand = null,
   },
   ref,
 ) {
@@ -247,12 +256,85 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     onCameraMove,
   };
 
+  // While someone stands at the pin, StandHereView has the camera and the orbit waits as it was.
+  const standing = useRef(false);
+  standing.current = stand !== null;
+  const marks = useMemo<SkyMark[]>(() => {
+    if (!stand) return [];
+    const at = new Date(timeMs || Date.now());
+    const sun = solarPosition(pin.lat, pin.lon, at);
+    const moon = moonPosition(pin.lat, pin.lon, at);
+    const out: SkyMark[] = [];
+    if (sun.elevation > -1) out.push({ key: "sun", label: "☀️ Sun", ...sun });
+    if (moon.elevation > 0)
+      out.push({ key: "moon", label: `🌙 Moon, ${Math.round(moon.lit * 100)}% lit`, ...moon });
+    // The top of the bow stands 42° from the point opposite the sun.
+    if (rainbowActive && sunAllowsBow)
+      out.push({
+        key: "rainbow",
+        label: bowForecast ? "🌈 Rainbow" : "🌈 Rainbow (preview)",
+        azimuth: sun.antisolarAzimuth,
+        elevation: 42 - sun.elevation,
+      });
+    const cosLat = Math.cos((pin.lat * Math.PI) / 180);
+    const storms = cells
+      .map((c) => {
+        const e = (c.lon - pin.lon) * cosLat * 111.2;
+        const n = (c.lat - pin.lat) * 111.2;
+        return { pod: c.pod, km: Math.hypot(e, n), az: (Math.atan2(e, n) * 180) / Math.PI };
+      })
+      .filter((c) => c.pod >= STRIKE_POD && c.km <= 80)
+      .sort((a, b) => a.km - b.km);
+    if (lightningActive && storms[0])
+      out.push({
+        key: "storm",
+        label: `⚡ Storm, ${Math.max(1, Math.round(storms[0].km))} km`,
+        azimuth: (storms[0].az + 360) % 360,
+        elevation: 8,
+      });
+    return out;
+  }, [
+    stand,
+    timeMs,
+    pin.lat,
+    pin.lon,
+    rainbowActive,
+    sunAllowsBow,
+    bowForecast,
+    lightningActive,
+    cells,
+  ]);
+
+  // What the forecast lets through from each part of the sky; without a volume, its total cloud.
+  const clouds = pointWeather?.surface.clouds;
+  const isStanding = stand !== null;
+  const through = useMemo(() => {
+    if (!isStanding) return () => 1;
+    const lines = volume && sightlines(volume, pin.lat, pin.lon);
+    return lines || (() => 1 - (clouds ?? 0) / 100);
+  }, [isStanding, volume, pin.lat, pin.lon, clouds]);
+  const heavens = useMemo(() => {
+    if (!isStanding) return null;
+    const at = new Date(timeMs || Date.now());
+    const sun = solarPosition(pin.lat, pin.lon, at);
+    const moon = moonPosition(pin.lat, pin.lon, at);
+    const disc = (p: { azimuth: number; elevation: number }) => {
+      const dir = direction(p.azimuth, p.elevation);
+      return { dir, clear: seenThrough(through(dir)) };
+    };
+    return {
+      chart: nightSky(pin.lat, pin.lon, at, through),
+      sun: disc(sun),
+      moon: { ...disc(moon), lit: moon.lit },
+    };
+  }, [isStanding, timeMs, pin.lat, pin.lon, through]);
+
   const cameraState = useRef({ ...DEFAULT_CAMERA });
 
   const updateCameraLock = useCallback(() => {
     const viewer = viewerRef.current;
     const C = cesiumRef.current;
-    if (!viewer || !C || viewer.isDestroyed?.()) return;
+    if (!viewer || !C || viewer.isDestroyed?.() || standing.current) return;
     const { lon, lat } = entryRef.current;
     // Aim at the (exaggerated) ground under the pin, not at sea level.
     const ground = viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(lon, lat)) ?? 0;
@@ -396,6 +478,9 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         viewerRef.current = viewer;
         setRoadsVisibleRef.current = setRoadsVisible;
         viewer.scene.verticalExaggeration = latest.current.exaggeration;
+        // The effects that follow the timeline ran before there was a viewer.
+        viewer.clock.shouldAnimate = false;
+        viewer.clock.currentTime = C.JulianDate.fromDate(latest.current.currentTime ?? new Date());
 
         const s = entryRef.current;
         markerRef.current = viewer.entities.add({
@@ -444,6 +529,11 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         // Frame loop: project the marker for the tooltip and track the camera.
         const animate = () => {
           if (disposed || viewer.isDestroyed?.()) return;
+          if (markerRef.current) markerRef.current.show = !standing.current;
+          if (standing.current) {
+            animFrame = requestAnimationFrame(animate);
+            return;
+          }
           const here = entryRef.current;
           const canvasPos = C.SceneTransforms.worldToWindowCoordinates(
             viewer.scene,
@@ -496,19 +586,34 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
         className="absolute inset-0"
         aria-label="Interactive atmospheric 3D map"
       />
-      <GlobeTooltip
-        ref={tooltipRef}
-        data={tooltipData}
-        minimized={tooltipMinimized}
-        onMinimizedChange={setTooltipMinimized}
-        lightningActive={lightningActive}
-        rainbowActive={rainbowActive}
-        lightningNote={lightningNote}
-        rainbowNote={rainbowNote}
-        onToggleLightning={() => setUserLightning(!lightningActive)}
-        onToggleRainbow={() => setUserRainbow(!rainbowActive)}
-        onOpenSounding={onOpenSounding}
-      />
+      {stand && heavens && (
+        <StandHereView
+          viewerRef={viewerRef}
+          cesiumRef={cesiumRef}
+          place={pin}
+          heading={stand.heading}
+          marks={marks}
+          chart={heavens.chart}
+          sun={heavens.sun}
+          moon={heavens.moon}
+          onLeave={updateCameraLock}
+        />
+      )}
+      <div className={stand ? "hidden" : "contents"}>
+        <GlobeTooltip
+          ref={tooltipRef}
+          data={tooltipData}
+          minimized={tooltipMinimized}
+          onMinimizedChange={setTooltipMinimized}
+          lightningActive={lightningActive}
+          rainbowActive={rainbowActive}
+          lightningNote={lightningNote}
+          rainbowNote={rainbowNote}
+          onToggleLightning={() => setUserLightning(!lightningActive)}
+          onToggleRainbow={() => setUserRainbow(!rainbowActive)}
+          onOpenSounding={onOpenSounding}
+        />
+      </div>
     </div>
   );
 });

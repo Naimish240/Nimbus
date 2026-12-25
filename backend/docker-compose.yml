@@ -27,9 +27,11 @@ services:
       - WRF_MEM_LIMIT=${WRF_MEM_LIMIT:-8g}
       - WRF_CPUS=${WRF_CPUS:-}
       - WRF_SHM_SIZE=${WRF_SHM_SIZE:-4G}
-      # The daily run: 24 h from the 00Z GFS cycle over the location set with the WRF password.
-      - WRF_MAX_HOURS=${WRF_MAX_HOURS:-24}
-      - WRF_DAILY_HOURS=${WRF_DAILY_HOURS:-24}
+      # Minutes between WRF output times: 15, 30 or 60
+      - WRF_OUTPUT_MINUTES=${WRF_OUTPUT_MINUTES:-15}
+      # The daily run: 30 h from the 00Z GFS cycle over the location set with the WRF password.
+      - WRF_MAX_HOURS=${WRF_MAX_HOURS:-30}
+      - WRF_DAILY_HOURS=${WRF_DAILY_HOURS:-30}
       # Browser origins allowed to call the API, besides localhost and the Android app (built in):
       # the web frontend is served at https://nimbus.wayhike.com
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://nimbus.wayhike.com}

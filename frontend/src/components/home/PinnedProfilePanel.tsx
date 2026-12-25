@@ -6,6 +6,7 @@ import { PodCards } from "@/components/home/PodCards";
 import { SurfaceMetrics } from "@/components/home/SurfaceMetrics";
 import { TimelineCard } from "@/components/home/TimelineCard";
 import type { LatLon, ProfileResponse } from "@/lib/api-types";
+import { placeText } from "@/lib/places";
 
 export type PinTab = "overview" | "chart";
 
@@ -19,7 +20,7 @@ export function PinnedProfilePanel({
   mobileTab,
   index,
   count,
-  stepHours,
+  offsets,
   isPlaying,
   timeText,
   dateText,
@@ -37,7 +38,8 @@ export function PinnedProfilePanel({
   mobileTab: PinTab;
   index: number;
   count: number;
-  stepHours: number;
+  /** Minutes from the first step to each step. */
+  offsets: number[];
   isPlaying: boolean;
   timeText: string;
   dateText: string;
@@ -57,12 +59,11 @@ export function PinnedProfilePanel({
               Pinned Coordinate Analysis
             </span>
             <h2 className="font-mono text-sm sm:text-lg lg:text-xl font-bold text-foreground mt-0.5">
-              {point.lat.toFixed(4)}°N, {point.lon.toFixed(4)}°E
+              {placeText(point, 4)}
             </h2>
             {profile?.nearest_grid && (
               <p className="font-mono text-[10px] sm:text-[11px] text-muted-foreground hidden sm:block">
-                Nearest Model Grid: {profile.nearest_grid.lat.toFixed(4)}°N,{" "}
-                {profile.nearest_grid.lon.toFixed(4)}°E
+                Nearest Model Grid: {placeText(profile.nearest_grid, 4)}
               </p>
             )}
           </div>
@@ -121,7 +122,7 @@ export function PinnedProfilePanel({
             <TimelineCard
               index={index}
               count={count}
-              stepHours={stepHours}
+              offsets={offsets}
               isPlaying={isPlaying}
               timeText={timeText}
               dateText={dateText}
@@ -141,8 +142,7 @@ export function PinnedProfilePanel({
               </span>
               {profile?.nearest_grid && (
                 <span className="font-mono text-[10px] text-muted-foreground/80">
-                  Grid: {profile.nearest_grid.lat.toFixed(2)}°N,{" "}
-                  {profile.nearest_grid.lon.toFixed(2)}°E
+                  Grid: {placeText(profile.nearest_grid, 2)}
                 </span>
               )}
             </div>

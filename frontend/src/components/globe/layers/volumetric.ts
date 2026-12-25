@@ -1,3 +1,4 @@
+import { K_CLOUD, K_FRACTION, K_PRECIP } from "@/components/globe/sightline";
 import type { CesiumViewer, GlobeLayer, LayerContext } from "@/components/globe/types";
 import {
   TERRAIN_MAX,
@@ -98,13 +99,6 @@ const MAX_LIGHTNING_LIGHTS_LOW = 2;
 function lightCount(q: VolumeQuality): number {
   return q.name === "low" ? MAX_LIGHTNING_LIGHTS_LOW : MAX_LIGHTNING_LIGHTS;
 }
-
-/** Extinction per metre per g/kg of condensate (grid mean). */
-const K_CLOUD = 0.004;
-/** Extinction per metre at cloud fraction 1 (grid mean): an overcast 500 m layer has τ ≈ 1.5. */
-const K_FRACTION = 0.003;
-/** Extinction per metre per g/kg of rain + snow: curtains you can see through at a distance. */
-const K_PRECIP = 0.002;
 /** How far the march reaches. Beyond it, the horizon haze takes over. */
 const MAX_DISTANCE_M = 160_000;
 
@@ -181,11 +175,13 @@ vec2 raySphere(vec3 o, vec3 d, float r) {
 
 // World (ECEF) -> longitude, geodetic latitude (radians), height above the ellipsoid (m).
 vec3 geodetic(vec3 p) {
-  float r = length(p.xy);
-  float lat = atan(p.z, r * (1.0 - WGS84_E2));
-  float s = sin(lat);
-  float N = WGS84_A / sqrt(1.0 - WGS84_E2 * s * s);
-  return vec3(atan(p.y, p.x), lat, r / cos(lat) - N);
+  float lat = atan(p.z, length(p.xy) * (1.0 - WGS84_E2));
+  // Height from the distance to the Earth's centre, less the ellipsoid's radius in that direction.
+  // Deriving it from lat turns the few 1e-5 rad that a GPU's atan is off into 100s of metres.
+  float r = length(p);
+  float s = p.z / r;
+  float R = WGS84_A / sqrt(1.0 + WGS84_E2 / (1.0 - WGS84_E2) * s * s);
+  return vec3(atan(p.y, p.x), lat, r - R);
 }
 
 // Projected (x, y) of a lon/lat for a projection (mode, n, lon0, F).
@@ -466,6 +462,14 @@ const float ATMO_TOP = 100000.0;
 const float MIE_G = 0.8;
 const float EXPOSURE = 16.0;
 const float SUN_DISC_RADIANCE = 60.0;
+
+// Eyes open up as the light goes: the exposure grows from a sun 5 deg up to 6 deg below the horizon,
+// so twilight colours show, and returns to normal by 14 deg below, so that night stays dark.
+float twilightGain(float sunUp) {
+  float dusk = 1.0 - smoothstep(-0.105, 0.087, sunUp);
+  float night = 1.0 - smoothstep(-0.242, -0.122, sunUp);
+  return exp2(6.0 * dusk * (1.0 - night));
+}
 const float SUN_COS_RADIUS = 0.99998930;                  // cos(0.265°)
 
 // u_air: x = haze multiplier for the humid boundary layer, y = radius of the ground under the
@@ -695,7 +699,9 @@ void main() {
       vec3 up = normalize(p);
       Probe r = probe(p);
       float ground = r.inside ? terrainOf(r) : -1e9;
-      if (r.inside && r.g.z < ground) {
+      // Where the real ground near the camera is below the model's (a valley it smooths over), the
+      // view goes on down to the real one.
+      if (r.inside && r.g.z < ground + min(u_groundFix, 0.0) * exp(-t / 20000.0) - 1.0) {
         hitGround = true;
         if (dot(L, up) > 0.0) groundShadow = exp(-sunOpticalDepth(p, L, up));
         break;
@@ -778,7 +784,7 @@ void main() {
     col += rainbowResponse(rd, L) * rain * aboveHorizon * 0.025;
   }
 
-  vec3 ldr = aces(col * EXPOSURE);
+  vec3 ldr = aces(col * EXPOSURE * twilightGain(dot(normalize(ro), L)));
   float a;
   if (isSky) {
     // Our sky replaces Cesium's. At night it fades out so Cesium's stars show through.
@@ -1009,18 +1015,29 @@ export function hazeFromHumidity(rh: number): number {
 }
 
 /** Real ground height (Cesium terrain) minus the volume's model terrain under the camera, in
- *  metres; 0 when either is unknown. Model terrain is smoothed over a whole grid cell, so near the
+ *  metres; null when either is unknown or the camera is outside the volume. Model terrain is smoothed over a whole grid cell, so near the
  *  camera it can be off by 100 m or more, which matters for a 200 m fog layer. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Cesium namespace and viewer
-export function groundFix(C: any, viewer: any, v: Volume): number {
+export function groundFix(C: any, viewer: any, v: Volume | null): number | null {
   const carto = viewer.camera.positionCartographic;
-  if (!carto) return 0;
+  if (!carto || !v) return null;
   const real = viewer.scene.globe?.getHeight?.(carto);
-  if (real === undefined || !Number.isFinite(real)) return 0;
-  const lon = C.Math.toDegrees(carto.longitude);
-  const lat = C.Math.toDegrees(carto.latitude);
-  const model = pinWeather(v, lon, lat)?.terrain;
-  return model === undefined ? 0 : real - model;
+  if (real === undefined || !Number.isFinite(real)) return null;
+  const model = modelGround(v, C.Math.toDegrees(carto.longitude), C.Math.toDegrees(carto.latitude));
+  return model === null ? null : real - model;
+}
+
+/** The model's ground at a point inside the volume. Asked for every frame, so the last answer is kept. */
+const lastGround = new WeakMap<Volume, { key: string; ground: number | null }>();
+function modelGround(v: Volume, lon: number, lat: number): number | null {
+  const key = `${lon.toFixed(3)},${lat.toFixed(3)}`;
+  const last = lastGround.get(v);
+  if (last?.key === key) return last.ground;
+  const [w, s, e, n] = v.header.grid.bbox;
+  const inside = lon >= w && lon <= e && lat >= s && lat <= n;
+  const ground = inside ? (pinWeather(v, lon, lat)?.terrain ?? null) : null;
+  lastGround.set(v, { key, ground });
+  return ground;
 }
 
 /** Depth of the ground fog layer (m): a shallow bank with a soft top, like radiation fog. */
@@ -1371,7 +1388,12 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
         ),
       u_rainbow: () => (_showRainbow ? 1 : 0),
       u_fog: () => new C.Cartesian2(state.fogAmount, FOG_DEPTH_M),
-      u_groundFix: () => groundFix(C, viewer, v),
+      // Against the finest volume there: the march uses that one's ground.
+      u_groundFix: () =>
+        groundFix(C, viewer, ctx.data.volumeNest2 ?? null) ??
+        groundFix(C, viewer, ctx.data.volumeNest ?? null) ??
+        groundFix(C, viewer, v) ??
+        0,
       u_air: () => {
         const cam = viewer.camera;
         const ground =

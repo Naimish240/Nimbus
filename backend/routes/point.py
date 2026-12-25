@@ -1,11 +1,12 @@
-"""GET /forecasts/point: the hourly forecast at one place, for the app's forecast screen.
+"""GET /forecasts/point: the forecast at one place, for the app's forecast screen.
 
-Every hour comes from the best model that covers the place at that time:
+Times are hourly from GFS (3-hourly from IFS), plus every output time of a covering WRF run (15 min
+by default, WRF_OUTPUT_MINUTES). Every time comes from the best model that covers the place at that time:
   1. a completed WRF run's finest level (d03, then d02) that contains the place (finer grid, then
      newest run);
   2. a run's outermost grid (d01), by the same order;
   3. GFS 0.25 deg, interpolated bilinearly from the four surrounding grid points (anywhere).
-WRF has no visibility or CAPE; those come from GFS at the same hour.
+WRF has no visibility or CAPE; those come from GFS, interpolated between its hours.
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ _SURFACE = ("t2", "rh2", "u10", "v10", "precip_rate", "cloud_cover")
 # Surface fields of WRF volumes, keyed by (path, mtime): a volume is decoded once.
 _vol_cache: "OrderedDict[tuple, tuple]" = OrderedDict()
 _vol_lock = threading.Lock()
-_VOL_CACHE_MAX = 256
+_VOL_CACHE_MAX = 640  # a 24 h run with three domains writes 291 volumes at 15 min output
 
 
 def _wrf_surface(path: str):
@@ -187,6 +188,20 @@ def _model_series(model: str, lat: float, lon: float):
     return out, cycle.init
 
 
+def _interp_model(series: Dict[dt.datetime, Dict[str, float]], t: dt.datetime) -> Dict[str, float]:
+    """The global model's fields at ``t``: its own values at its valid times, linear in time between
+    two of them (WRF writes output between GFS hours), {} outside the series."""
+    if t in series:
+        return series[t]
+    before = max((s for s in series if s < t), default=None)
+    after = min((s for s in series if s > t), default=None)
+    if before is None or after is None:
+        return {}
+    f = (t - before) / (after - before)
+    a, b = series[before], series[after]
+    return {k: a[k] * (1 - f) + b[k] * f for k in a.keys() & b.keys()}
+
+
 def point_series(lat: float, lon: float, source: str = "auto") -> dict:
     """``source``: auto (best covering WRF run per hour, else GFS), gfs, ifs, or wrf:<run id>
     (that run only: its nest where the place is inside it, else its parent; hours outside the
@@ -231,7 +246,7 @@ def point_series(lat: float, lon: float, source: str = "auto") -> dict:
         raise HTTPException(status_code=404, detail="No forecast data available")
     hours = []
     for t in times:
-        g = gfs.get(t, {})
+        g = _interp_model(gfs, t)
         if t in wrf:
             _, dom, run_id, run_name, dx_m, p = wrf[t]
             vals = {**g, **{k: v for k, v in p.items() if v is not None}}
@@ -290,9 +305,9 @@ def _data_key() -> tuple:
 @router.get("/point")
 def get_point_forecast(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=360),
                        source: str = Query("auto")):
-    """Hourly forecast at a place. source=auto: WRF (nest or parent of the best covering run) where
+    """Forecast at a place (see the module notes for its times). source=auto: WRF (nest or parent of the best covering run) where
     a run covers it, GFS elsewhere; gfs / ifs: that model only; wrf:<run id>: that run only.
-    Each hour says which model it came from."""
+    Each entry of "hours" says which model it came from."""
     parse_source(source)
     lon = ((lon + 180.0) % 360.0) - 180.0
     key = (round(lat, 2), round(lon, 2), source, _data_key())

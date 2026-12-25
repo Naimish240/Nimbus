@@ -258,7 +258,7 @@ export interface PointHour {
   cape: number | null;
 }
 
-/** GET /forecasts/point: the hourly forecast at one place. */
+/** GET /forecasts/point: the forecast at one place, hourly plus every output time of a WRF run. */
 export interface PointForecast {
   lat: number;
   lon: number;
@@ -300,4 +300,25 @@ export interface ServerStatus {
     last_finished: WrfQueueItem | null;
   };
   server_time: string;
+}
+
+// ── Best spots nearby (GET /alerts/nearby) ─────────────────────────────────
+
+export interface NearbySpot {
+  type: "rainbow" | "lightning" | "sunrise" | "sunset" | "valley_fog" | "cloud_sea" | "stars";
+  /** Scores 0-100: the best at the spot, and the best at the place asked about. */
+  score: number;
+  here: number;
+  time: string;
+  lat: number;
+  lon: number;
+  distance_km: number;
+  direction: string;
+}
+
+export interface NearbyResponse {
+  /** False where no WRF run covers the place. */
+  covered: boolean;
+  radius_km: number;
+  spots: NearbySpot[];
 }

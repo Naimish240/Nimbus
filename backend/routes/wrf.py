@@ -227,6 +227,15 @@ async def set_daily_location(req: DailyLocation):
     return {"location": daily.with_defaults(state), "job_id": job_id}
 
 
+@router.post("/daily/stop", dependencies=[Depends(require_wrf_auth)])
+async def stop_daily():
+    """Turn the daily run off (password in the X-WRF-Password header). Its queued runs are
+    cancelled; one that is already running finishes unless it is cancelled itself."""
+    from wrf import daily
+
+    return {"location": None, "cancelled": daily.stop()}
+
+
 @router.get("/domains")
 async def list_domains(db: Session = Depends(get_db)):
     rows = db.query(WrfDomains).order_by(WrfDomains.created_ts.desc()).all()

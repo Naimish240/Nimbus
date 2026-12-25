@@ -145,3 +145,15 @@ def test_location_needs_the_password_from_the_env_file(env):
     env.env_file.write_text("WRF_RUN_PASSWORD=another-password-123\n")
     assert c.post("/wrf/daily/location", json=body, headers={"X-WRF-Password": PASSWORD}).status_code == 401
     assert c.get("/wrf/daily").json()["location"]["center_lon"] == pytest.approx(77.21)
+
+
+def test_daily_run_can_be_turned_off(env):
+    c = client()
+    h = {"X-WRF-Password": PASSWORD}
+    job = c.post("/wrf/daily/location", json={"center_lat": 28.61, "center_lon": 77.21}, headers=h).json()["job_id"]
+    assert c.post("/wrf/daily/stop").status_code == 401
+    assert daily.load_location() is not None
+    assert c.post("/wrf/daily/stop", headers=h).json() == {"location": None, "cancelled": [job]}
+    assert c.get("/wrf/daily").json()["location"] is None
+    assert daily.ensure_daily_run() is None  # nothing is queued on later days
+    assert c.post("/wrf/daily/stop", headers=h).json()["cancelled"] == []  # harmless twice

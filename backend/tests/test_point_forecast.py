@@ -70,6 +70,22 @@ def test_wrf_hours_replace_gfs_and_nest_wins(monkeypatch):
     assert hours[2]["wind_dir"] == 0.0 and hours[2]["wind_speed"] == 5.0  # v<0: from the north
 
 
+def test_wrf_times_between_gfs_hours_get_interpolated_gfs_fields(monkeypatch):
+    t0 = dt.datetime(2026, 11, 16, tzinfo=dt.timezone.utc)
+    at = lambda m: t0 + dt.timedelta(minutes=m)  # noqa: E731
+    gfs = {at(0): dict(t2=10.0, vis=8000.0, cape=0.0), at(60): dict(t2=12.0, vis=4000.0, cape=1000.0)}
+    monkeypatch.setattr(point, "_model_series", lambda m, lat, lon: (gfs, t0))
+    monkeypatch.setattr(point, "_runs_covering", lambda lat, lon: [
+        {"run_id": "r", "init": "2026111600", "name": None,
+         "domains": {"d01": {"dx_m": 6000, "files": {at(m): "f" for m in (0, 15, 30, 45, 60, 75)}}}}])
+    monkeypatch.setattr(point, "_wrf_point", lambda path, lat, lon: dict(t2=20.0, precip=1.0))
+
+    hours = point.point_series(28.6, 77.2)["hours"]
+    assert [h["time"][11:16] for h in hours] == ["00:00", "00:15", "00:30", "00:45", "01:00", "01:15"]
+    assert [h["cape"] for h in hours] == [0, 250, 500, 750, 1000, None]  # nothing past the last GFS hour
+    assert hours[2]["vis"] == 6000 and all(h["t2"] == 20.0 for h in hours)
+
+
 def test_finest_then_newest_run_wins(monkeypatch):
     t0 = dt.datetime(2026, 11, 16, tzinfo=dt.timezone.utc)
 

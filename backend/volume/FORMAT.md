@@ -96,7 +96,7 @@ Every version-1 file has all fields marked *required*. Readers must ignore field
 | `rh2` | y,x | % | uint16 | 0…100 | required. 2 m relative humidity (over water) |
 | `u10`, `v10` | y,x | m/s | uint16 | −100…100 | required. 10 m wind, earth-relative (eastward, northward) |
 | `psfc` | y,x | hPa | uint16 | 300…1100 | required. Surface pressure |
-| `precip_rate` | y,x | mm/h | uint16 | 0…300, sqrt | required. GFS: instantaneous rate. WRF: mean over the hour ending at `valid_time` (0 at the first output time) |
+| `precip_rate` | y,x | mm/h | uint16 | 0…300, sqrt | required. GFS: instantaneous rate. WRF: mean since the previous output time (15 min by default), ending at `valid_time` (0 at the first output time) |
 | `cloud_cover` | y,x | 0–1 | uint16 | 0…1 | required. GFS: total cloud cover. WRF: column maximum of `CLDFRA` (maximum overlap) |
 | `temp` | z,y,x | °C | uint8 | −90…50 | required |
 | `rh` | z,y,x | % | uint8 | 0…100 | required. Over water |

@@ -18,6 +18,9 @@ import {
   Wind,
   Zap,
 } from "lucide-react";
+import { SkyAlertsCard } from "@/components/SkyAlertsCard";
+import type { LatLon } from "@/lib/api-types";
+import { syncAlerts } from "@/lib/sky-alerts";
 import { getApiBaseUrl, setApiBaseUrl, resetApiBaseUrl } from "@/lib/config";
 
 export interface SettingsModalProps {
@@ -28,6 +31,8 @@ export interface SettingsModalProps {
   onOpenWrf?: (tab?: "daily" | "new" | "jobs" | "status") => void;
   forecastModel?: string;
   onForecastModelChange?: (model: string) => void;
+  /** The point in view on the main screen, offered as the place for sky alerts. */
+  mapPlace?: LatLon;
 }
 
 export function SettingsModal({
@@ -37,6 +42,7 @@ export function SettingsModal({
   onOpenWrf,
   forecastModel = "auto",
   onForecastModelChange,
+  mapPlace,
 }: SettingsModalProps) {
   const [apiUrl, setApiUrlState] = useState(getApiBaseUrl());
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -137,6 +143,7 @@ export function SettingsModal({
   const handleSaveApiUrl = (e: React.FormEvent) => {
     e.preventDefault();
     setApiBaseUrl(apiUrl);
+    syncAlerts().catch(() => undefined);
     setSavedSuccess(true);
     checkHealth(apiUrl);
     setTimeout(() => setSavedSuccess(false), 2000);
@@ -144,6 +151,7 @@ export function SettingsModal({
 
   const handleResetApiUrl = () => {
     resetApiBaseUrl();
+    syncAlerts().catch(() => undefined);
     const defaultUrl = getApiBaseUrl();
     setApiUrlState(defaultUrl);
     setSavedSuccess(true);
@@ -338,6 +346,8 @@ export function SettingsModal({
               </button>
             )}
           </div>
+
+          <SkyAlertsCard mapPlace={mapPlace} />
 
           {/* User Preferences Card */}
           <div className="p-4 sm:p-5 rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg space-y-3.5">
@@ -565,9 +575,9 @@ export function SettingsModal({
               </li>
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
                 <span className="text-foreground/90 font-medium">
-                  Sentinel-2 Cloudless Global Mosaic
+                  EOxCloudless 2025 (Sentinel-2)
                 </span>
-                <span className="text-muted-foreground">EOX / Copernicus / ESA</span>
+                <span className="text-muted-foreground">EOX / Copernicus · CC BY-NC-SA 4.0</span>
               </li>
               <li className="flex flex-col sm:flex-row sm:items-center justify-between py-1 border-b border-white/5 gap-0.5 sm:gap-2">
                 <span className="text-foreground/90 font-medium">

@@ -2,6 +2,7 @@ import { queryOptions, keepPreviousData } from "@tanstack/react-query";
 import { getApiBaseUrl } from "@/lib/config";
 import { decodeVolumeGzip, type Volume } from "@/lib/volume";
 import type {
+  NearbyResponse,
   WrfJob,
   WrfLimits,
   WrfPlan,
@@ -77,6 +78,19 @@ export const profileQuery = (model: ForecastModel, point: LatLon, time: string) 
     staleTime: 10 * MINUTE,
     retry,
     placeholderData: keepPreviousData,
+  });
+
+/** Where within 50 km a sky event is likelier than at the point, in the next 24 hours. */
+export const nearbyQuery = (point: LatLon) =>
+  queryOptions({
+    queryKey: ["nearby", point.lat.toFixed(2), point.lon.toFixed(2)] as const,
+    queryFn: ({ signal }) =>
+      getJson<NearbyResponse>(
+        `/alerts/nearby?lat=${point.lat.toFixed(3)}&lon=${point.lon.toFixed(3)}`,
+        signal,
+      ),
+    staleTime: 10 * MINUTE,
+    retry,
   });
 
 export type Bbox = [number, number, number, number]; // west, south, east, north
@@ -280,6 +294,10 @@ export const setDailyLocation = (
     password,
     { center_lat: lat, center_lon: lon, ...options },
   );
+
+/** Turn the daily WRF run off; a queued one is cancelled, one in progress finishes. */
+export const stopDailyRun = (password: string) =>
+  postWrf<{ location: null; cancelled: string[] }>("/wrf/daily/stop", password);
 
 /** What the server is doing: GFS download, IFS, terrain data, WRF queue. Refreshes every 30 s. */
 export const serverStatusQuery = () =>

@@ -11,17 +11,25 @@ no code change is needed to move a deployment.
                    Some hosts (Docker inside LXC, kernels without memory accounting) cannot
                    apply limits; a run then retries once without them (see orchestrator._launch).
   WRF_SHM_SIZE     /dev/shm (Intel MPI needs it)                  4G
-  WRF_MAX_HOURS    longest run                                    24
+  WRF_MAX_HOURS    longest run                                    30
   WRF_MAX_POINTS   largest e_we * e_sn                            22500 (150 x 150)
   WRF_MAX_ACTIVE   queued + running jobs accepted                 5
   WRF_KEEP_RUNS    finished runs whose files are kept             5
+  WRF_OUTPUT_MINUTES  minutes between output times: 15, 30 or 60  15
+                   Disk use and post-processing grow with the number of times; the model's own
+                   run time hardly changes.
   WRF_AUTO_STAGE   download missing GFS input when a job starts   1
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from typing import Optional
+
+from wrf.namelist_generator import DEFAULT_OUTPUT_MINUTES, OUTPUT_MINUTES_CHOICES
+
+logger = logging.getLogger(__name__)
 
 BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATA_DIR = os.path.join(BACKEND_DIR, "data")
@@ -51,6 +59,18 @@ def _int(name: str, default: int) -> int:
     return int(raw) if raw else default
 
 
+def _output_minutes() -> int:
+    """WRF_OUTPUT_MINUTES; a value WRF output cannot use falls back to the default with a warning."""
+    raw = (os.getenv("WRF_OUTPUT_MINUTES") or "").strip()
+    if not raw:
+        return DEFAULT_OUTPUT_MINUTES
+    if raw.isdigit() and int(raw) in OUTPUT_MINUTES_CHOICES:
+        return int(raw)
+    logger.warning("WRF_OUTPUT_MINUTES=%r is not one of %s; using %d", raw, OUTPUT_MINUTES_CHOICES,
+                   DEFAULT_OUTPUT_MINUTES)
+    return DEFAULT_OUTPUT_MINUTES
+
+
 @dataclass(frozen=True)
 class WrfSettings:
     image: str
@@ -64,6 +84,7 @@ class WrfSettings:
     max_active: int
     keep_runs: int
     auto_stage: bool
+    output_minutes: int = DEFAULT_OUTPUT_MINUTES
 
 
 def load() -> WrfSettings:
@@ -75,11 +96,12 @@ def load() -> WrfSettings:
         cpus=_limit_cpus(os.getenv("WRF_CPUS"), nprocs),
         mem_limit=_limit_mem(os.getenv("WRF_MEM_LIMIT", "8g")),
         shm_size=os.getenv("WRF_SHM_SIZE", "4G"),
-        max_hours=_int("WRF_MAX_HOURS", 24),
+        max_hours=_int("WRF_MAX_HOURS", 30),
         max_points=_int("WRF_MAX_POINTS", 150 * 150),
         max_active=_int("WRF_MAX_ACTIVE", 5),
         keep_runs=_int("WRF_KEEP_RUNS", 5),
         auto_stage=os.getenv("WRF_AUTO_STAGE", "1") != "0",
+        output_minutes=_output_minutes(),
     )
 
 

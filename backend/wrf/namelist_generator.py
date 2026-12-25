@@ -12,6 +12,7 @@ Two ways to describe the domains (``domains_for``):
 Values that depend on the staged input data are handled like this:
 
 - ``interval_seconds`` comes from ``interval_h`` (spacing of the staged GRIB files).
+- ``history_interval`` comes from ``output_minutes`` (WRF_OUTPUT_MINUTES).
 - ``num_metgrid_levels``, ``num_metgrid_soil_levels`` and ``num_land_cat`` are written as
   placeholders here and replaced by ``run_wrf.sh`` with the values read from the ``met_em``
   file, because only metgrid knows them. A mismatch makes ``real.exe`` abort.
@@ -150,6 +151,26 @@ def domains_for(config: Dict[str, Any]) -> list:
     return doms
 
 
+# Minutes between WRF output times. Each divides an hour, so every full hour is an output time and
+# lines up with GFS.
+OUTPUT_MINUTES_CHOICES = (15, 30, 60)
+DEFAULT_OUTPUT_MINUTES = 15
+
+
+def time_step_s(dx_m: int, output_min: int = DEFAULT_OUTPUT_MINUTES) -> int:
+    """Outer time step (s): the largest one up to 5 x dx[km] that divides the output interval.
+    WRF writes at the first step at or after each output time, so any other step gives late and
+    uneven valid times (135 s at 27 km: 00:31:30 instead of 00:30).
+
+    6 x dx[km] is the usual ceiling; 5 x leaves margin over steep terrain (the Himalaya is
+    inside a Delhi domain's boundary zone)."""
+    interval = output_min * 60
+    step = max(1, int(5 * dx_m / 1000))
+    while interval % step:
+        step -= 1
+    return step
+
+
 PROJECTIONS = ("auto", "lambert", "mercator", "polar")
 
 
@@ -250,9 +271,10 @@ def generate_namelist_input(config: Dict[str, Any]) -> str:
     c = _common(config)
     start, end, dx = c['start'], c['end'], c['dx']
 
-    # 6 x dx[km] is the usual ceiling; 5 x leaves margin over steep terrain (the Himalaya is
-    # inside a Delhi domain's boundary zone).
-    time_step = max(1, int(5 * dx / 1000))
+    output_min = int(config.get('output_minutes') or DEFAULT_OUTPUT_MINUTES)
+    if output_min not in OUTPUT_MINUTES_CHOICES:
+        raise ValueError(f'output_minutes must be one of {OUTPUT_MINUTES_CHOICES}')
+    time_step = time_step_s(dx, output_min)
 
     preset = config.get('physics_suite', 'CONUS')
     if preset not in PHYSICS_PRESETS:
@@ -283,7 +305,7 @@ def generate_namelist_input(config: Dict[str, Any]) -> str:
  end_hour                            = {rep(end.hour)},
  interval_seconds                    = {c['interval_s']},
  input_from_file                     = {rep('.true.')},
- history_interval                    = {rep(60)},
+ history_interval                    = {rep(output_min)},
  frames_per_outfile                  = {rep(1)},
  restart                             = .false.,
  restart_interval                    = 100000,

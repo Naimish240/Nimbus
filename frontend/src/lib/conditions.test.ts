@@ -75,4 +75,25 @@ describe("conditions", () => {
     expect(days.every((d) => d.condition.key !== "rain")).toBe(true);
     expect(currentIndex(hours, start + 5.5 * 3_600_000)).toBe(5);
   });
+
+  it.each([15, 30, 60, 180])("gives the same daily totals from %i minute steps", (step) => {
+    const start = new Date(2026, 10, 16).getTime(); // local midnight, as days are local
+    const n = (24 * 60) / step;
+    const series = Array.from({ length: n }, (_, i) =>
+      hour(new Date(start + i * step * 60_000).toISOString(), { precip: 1 }),
+    );
+    const [day] = dailySummaries(series, DELHI.lat, DELHI.lon, start);
+    expect(day?.precip).toBeCloseTo(24);
+    expect(day?.hours).toBe(24);
+  });
+
+  it("does not call a day rainy for one wet hour of 15 minute steps", () => {
+    const start = Date.parse("2026-11-16T03:00:00Z");
+    const series = Array.from({ length: 32 }, (_, i) =>
+      hour(new Date(start + i * 15 * 60_000).toISOString(), { precip: i >= 8 && i < 12 ? 2 : 0 }),
+    );
+    const days = dailySummaries(series, DELHI.lat, DELHI.lon, start);
+    expect(days.every((d) => d.condition.key !== "rain")).toBe(true);
+    expect(days.reduce((s, d) => s + d.precip, 0)).toBeCloseTo(2);
+  });
 });

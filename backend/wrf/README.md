@@ -71,7 +71,10 @@ Output lands in `<run>/output/`: one `wrfout_d01_*` (parent) and one `wrfout_d02
 ## Namelist choices
 
 - Projection by latitude: Mercator below 15°, Lambert (tangent at the centre) up to 70°, polar above.
-- `time_step = 5 × dx[km]` (45 s at 9 km), `radt = dx[km]` minutes.
+- Output every 15 minutes; `WRF_OUTPUT_MINUTES` can be 15, 30 or 60. Disk use and post-processing
+  scale with the number of output times.
+- `time_step` is the largest step up to `5 × dx[km]` that divides the output interval (45 s at 9 km;
+  120 s, not 135 s, at 27 km), so files land exactly on :00, :15, :30 and :45. `radt = dx[km]` minutes.
 - Physics presets `CONUS` (default) and `tropical` are written out scheme by scheme; WRF's own
   `physics_suite` is not used. `cu_physics` is forced to 0 below 4 km.
 - `do_radar_ref = 1`, so output carries `REFL_10CM`.
@@ -110,18 +113,51 @@ The server runs one forecast a day for one standing location (`wrf/daily.py`):
 
 - the location is set with `POST /wrf/daily/location` (header `X-WRF-Password`, checked against
   `WRF_RUN_PASSWORD` in `backend/.env`, read on each request) and kept in `data/wrf_daily.json`
-  until a new one is sent;
+  until a new one is sent, or until `POST /wrf/daily/stop` (same header) turns the daily run off;
 - at 04:45 UTC (and at startup, if the day's run is missing) a run is queued from that day's
-  **00Z** GFS cycle for **24 h** (`WRF_DAILY_HOURS`, capped by `WRF_MAX_HOURS`): 6 km parent,
-  ~2 km nest over the location;
+  **00Z** GFS cycle for **30 h** (`WRF_DAILY_HOURS`, capped by `WRF_MAX_HOURS`): 18 km,
+  6 km and 2 km grids over the location;
 - once it completes, the GFS seeds of earlier daily runs are deleted.
 
 Every other place, for every user, is GFS: the 3D view fetches the GFS volume for any box
-(`routes/volume.py`), and `GET /forecasts/point?lat=&lon=` gives the hourly forecast at a pin,
-each hour from the best model covering it: the daily run's 2 km nest, then its 6 km parent, then
+(`routes/volume.py`), and `GET /forecasts/point?lat=&lon=` gives the forecast at a pin (hourly, plus
+every output time of a covering WRF run), each time from the best model covering it: the daily run's 2 km nest, then its 6 km parent, then
 GFS interpolated from the four nearest 0.25° points (`routes/point.py`). GFS points are read from
 per-hour float16 "point cubes" (`utils/point_cube.py`, ~16 MB each), built when an hour is
 downloaded, so a series is ~50 small reads instead of 49 GRIB scans.
+
+## Sky events for notifications
+
+When a run completes, `wrf/sky_events.py` scores every column of every domain at every output time for
+rainbows, lightning, sunrises and sunsets (0-100) and stores the result beside the volumes
+(`sky_scores.npz`). `GET /alerts` turns the scores into events and computes nothing itself:
+
+- `GET /alerts?lat=28.6&lon=77.2`: upcoming events at a place: `type`, `score`, `level`, `start`,
+  `peak`, `end` (UTC), the direction to look, and a `title` and `body` for a notification.
+  `covered` is false where no current run reaches.
+- `GET /alerts`: the same per run, for its whole area, with the best place and `area_pct`.
+- Options: `types=rainbow,sunset`, `min_score=60`, `hours=12`.
+- `id` is stable between runs, so a sender can skip what it has already announced.
+
+- `GET /alerts/nearby?lat=&lon=&radius_km=50`: places close by with a clearly better score than here.
+- `GET /alerts/notifications?places=28.6,77.2;28.4,76.9&tz=Asia/Kolkata&quiet=22-7` (up to 8 places; `lat=&lon=` also works): what the phone apps call. The same
+  events as ready notifications (`routes/alert_plan.py`): when to show each (30 minutes ahead, a
+  sunrise the evening before, never in quiet hours), its words, and `next_fetch_ms`, when to ask
+  again: 08:00 and 14:00 UTC, a few hours after the 00Z GFS, and hourly only while the day's run is late.
+  While `ready` is false the phone keeps what it has.
+  `events` and `sunsets_ms` are for the home-screen widget (`HorizonWidget.java`): every kind of event,
+  whichever are announced, with a storm before what it overlaps.
+
+There is no push service. Each phone fetches that plan in the background and schedules it itself
+(`frontend/android/.../SkyAlerts.java`, `frontend/ios/App/App/SkyAlertsPlugin.swift`), so no location or
+device token is stored on the server.
+
+Sunrises and sunsets also get a colour hint, pink (high cloud, dry air) or golden (mid-level cloud,
+humid air). Dust and smoke are not in the model, so it is worded as possible.
+
+Lightning is a forecast, not detection: do not rely on it for
+safety. The sunrise and sunset score and all thresholds (`MIN_SCORE` in `routes/alerts.py`) are first
+guesses that need tuning against real skies.
 
 ## Run options: seed, projection, length, name
 
@@ -158,5 +194,6 @@ that the container is created, started, killed on cancel, and removed. If remova
 "Could not remove container" in the backend log and leftover `nimbus-wrf-*` containers.
 
 If your reverse proxy serves the public hostname, forward only what the public needs: `/forecasts`,
-`/volume`, `/wrf/limits`, `/wrf/estimate`, `/wrf/jobs` (GET), `/wrf/runs`, `/wrf/domains`. Keep
-`POST /wrf/submit` and `POST /wrf/jobs/*/cancel` on your own network, as well as the password.
+`/volume`, `/alerts`, `/status`, and the GET routes under `/wrf` (`limits`, `plan`, `estimate`, `jobs`,
+`runs`, `domains`, `daily`). Keep the POST routes (`/wrf/submit`, `/wrf/jobs/*/cancel`,
+`/wrf/daily/location`, `/wrf/daily/stop`) on your own network if you can; they need the password.

@@ -19,8 +19,8 @@ RANGES = {
     'Q2': (-1e-3, 0.04),       # kg/kg; the MYJ 2 m diagnostic dips slightly below 0 during spin-up
     'U10': (-60.0, 60.0),      # m/s
     'V10': (-60.0, 60.0),
-    'QCLOUD': (-1e-12, 0.01),  # kg/kg; WRF advection leaves ~-1e-20 round-off
-    'QRAIN': (-1e-12, 0.02),
+    'QCLOUD': (-1e-9, 0.01),  # kg/kg; WRF advection leaves tiny negative round-off (seen: -3e-12)
+    'QRAIN': (-1e-9, 0.02),
     'RAINNC': (0.0, 500.0),    # mm, accumulated since start
     'REFL_10CM': (-100.0, 80.0),  # dBZ (WRF uses -35 for "no echo")
     'XLAT': (-90.0, 90.0),

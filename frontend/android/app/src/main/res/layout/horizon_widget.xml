@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/horizon_single"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitCenter" />
+
+    <StackView
+        android:id="@+id/horizon_cards"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:loopViews="true"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/horizon_previous"
+        android:layout_width="36dp"
+        android:layout_height="48dp"
+        android:layout_gravity="start|center_vertical"
+        android:contentDescription="@string/horizon_previous"
+        android:scaleType="center"
+        android:src="@drawable/ic_horizon_previous"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/horizon_next"
+        android:layout_width="36dp"
+        android:layout_height="48dp"
+        android:layout_gravity="end|center_vertical"
+        android:contentDescription="@string/horizon_next"
+        android:scaleType="center"
+        android:src="@drawable/ic_horizon_next"
+        android:visibility="gone" />
+</FrameLayout>

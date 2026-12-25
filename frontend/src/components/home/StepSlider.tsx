@@ -1,3 +1,5 @@
+import { formatSpan, stepLabel } from "@/lib/time";
+
 type Variant = "panel" | "sheet";
 
 const BTN: Record<Variant, string> = {
@@ -16,16 +18,21 @@ export function StepSlider({
   variant,
   index,
   count,
-  stepHours,
+  offsets,
   onChange,
 }: {
   variant: Variant;
   index: number;
   count: number;
-  stepHours: number;
+  /** Minutes from the first step to each step. */
+  offsets: number[];
   onChange: (index: number) => void;
 }) {
   const last = Math.max(0, count - 1);
+  // Steps may be uneven (30 min inside a WRF run, 1 h after it). At an end, the other side's step.
+  const gap = (i: number) => (offsets[i + 1] ?? 0) - (offsets[i] ?? 0);
+  const back = formatSpan(last === 0 ? 60 : gap(Math.max(0, index - 1)));
+  const ahead = formatSpan(last === 0 ? 60 : gap(Math.min(last - 1, index)));
   // Five evenly spaced tick labels (fewer when the timeline is short).
   const ticks = Array.from(new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * last))));
   return (
@@ -36,9 +43,9 @@ export function StepSlider({
           disabled={index <= 0}
           onClick={() => onChange(Math.max(0, index - 1))}
           className={BTN[variant]}
-          title={`Previous forecast step (-${stepHours}h)`}
+          title={`Previous forecast step (-${back})`}
         >
-          -{stepHours}h
+          -{back}
         </button>
         <input
           type="range"
@@ -55,9 +62,9 @@ export function StepSlider({
           disabled={index >= last}
           onClick={() => onChange(Math.min(last, index + 1))}
           className={BTN[variant]}
-          title={`Next forecast step (+${stepHours}h)`}
+          title={`Next forecast step (+${ahead})`}
         >
-          +{stepHours}h
+          +{ahead}
         </button>
       </div>
       <div
@@ -70,7 +77,7 @@ export function StepSlider({
             key={i}
             className={variant === "panel" && i === index ? "text-primary font-bold" : ""}
           >
-            {i === 0 ? "Now" : `+${i * stepHours}h`}
+            {stepLabel(i, offsets)}
           </span>
         ))}
       </div>

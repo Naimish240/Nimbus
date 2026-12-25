@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
 import {
   cancelWrfJob,
   setDailyLocation,
+  stopDailyRun,
   submitWrfRun,
   wrfDailyQuery,
   wrfJobsQuery,
@@ -761,17 +762,24 @@ function DailySummary({
   daily,
   loading,
   limits,
+  password,
+  stopping,
   onChange,
+  onStop,
 }: {
   daily: WrfDaily | undefined;
   loading: boolean;
   limits: WrfLimits | undefined;
+  password: string;
+  stopping: boolean;
   onChange: () => void;
+  onStop: () => void;
 }) {
+  const [asking, setAsking] = useState(false);
   const loc = daily?.location;
   const dx = loc?.target_dx_m ?? limits?.default_target?.dx_m ?? 2000;
   const size = loc?.target_size_km ?? limits?.default_target?.size_km ?? 120;
-  const hours = loc?.hours ?? daily?.hours ?? 24;
+  const hours = loc?.hours ?? daily?.hours ?? 30;
   const seed: WrfSeed = loc?.seed_model ?? "gfs";
   const planQ = useQuery({
     ...wrfPlanQuery({
@@ -831,6 +839,44 @@ function DailySummary({
       >
         {loc ? "Change" : "Set up"}
       </button>
+      {loc && !asking && (
+        <button
+          type="button"
+          disabled={!password || stopping}
+          onClick={() => setAsking(true)}
+          title={password ? "Stop repeating this run" : "Enter the WRF password first"}
+          className="ml-2 mt-3 rounded-lg border border-white/20 px-3 py-1.5 font-bold text-muted-foreground hover:text-foreground disabled:opacity-40"
+        >
+          {stopping ? "Turning off…" : "Turn off"}
+        </button>
+      )}
+      {loc && asking && (
+        <div className="mt-3 space-y-2 rounded-lg border border-white/15 p-2 text-[11px]">
+          <p>
+            Stop the daily run? A queued run is cancelled. Sky alerts and detailed forecasts here
+            end when the last run expires.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAsking(false);
+                onStop();
+              }}
+              className="rounded-lg border border-red-400/40 bg-red-500/20 px-3 py-1.5 font-bold text-red-200"
+            >
+              Turn off
+            </button>
+            <button
+              type="button"
+              onClick={() => setAsking(false)}
+              className="rounded-lg border border-white/20 px-3 py-1.5 font-bold"
+            >
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -901,6 +947,14 @@ export function WrfPanel({
   });
 
   const dailyQ = useQuery(wrfDailyQuery());
+  const stopDaily = useMutation({
+    mutationFn: () => stopDailyRun(password),
+    onSuccess: () => {
+      toast.success("Daily WRF run turned off");
+      void queryClient.invalidateQueries({ queryKey: ["wrf"] });
+    },
+    onError: (e: Error) => toast.error("Could not turn it off", { description: e.message }),
+  });
   const setDaily = useMutation({
     mutationFn: () => setDailyLocation(password, draft!.lat, draft!.lon, toDailyOptions(draft!)),
     onSuccess: () => {
@@ -986,6 +1040,9 @@ export function WrfPanel({
             <DailySummary
               daily={dailyQ.data}
               loading={dailyQ.isPending}
+              password={password}
+              stopping={stopDaily.isPending}
+              onStop={() => stopDaily.mutate()}
               limits={limits}
               onChange={() =>
                 limits &&

@@ -66,5 +66,15 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.naimish.nimbus.app.alerts</string>
+	</array>
+	<key>NSMotionUsageDescription</key>
+	<string>Turns the sky view as you turn your phone.</string>
 </dict>
 </plist>

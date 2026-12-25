@@ -158,12 +158,15 @@ def test_successful_run_completes_and_builds_volumes(env):
     assert r.output_path == os.path.join(env.data, "wrf_runs", job["id"])
     assert r.container_id == docker.container.id
     vols = sorted(os.listdir(os.path.join(env.data, "wrf_volumes", job["id"])))
-    assert vols == ["20261115T0300Z.nvol.gz", "20261115T0400Z.nvol.gz"]
+    # The volumes, and the scores GET /alerts reads, made without anyone asking.
+    assert vols == ["20261115T0300Z.nvol.gz", "20261115T0400Z.nvol.gz", "sky_scores.npz"]
     assert docker.container.removed
     # namelists were written with the container's geog path, and the run script was copied
     run_dir = os.path.join(env.data, "wrf_runs", job["id"])
     assert "/data/geog/WPS_GEOG_LOW_RES/" in open(os.path.join(run_dir, "namelist.wps")).read()
     assert os.path.exists(os.path.join(run_dir, "run_wrf.sh"))
+    history = next(l for l in open(os.path.join(run_dir, "namelist.input")) if "history_interval" in l)
+    assert "15" in history and "60" not in history
 
 
 def test_container_gets_pinned_image_limits_and_shared_data_mount(env, monkeypatch):

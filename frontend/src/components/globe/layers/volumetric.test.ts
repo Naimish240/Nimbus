@@ -141,3 +141,21 @@ describe("close-up weather from the forecast", () => {
     expect(shader).toContain("uniform vec2 u_fog;");
   });
 });
+
+describe("height above the ellipsoid in the shader", () => {
+  it("matches the true height at any latitude, to a metre or so", () => {
+    const a = 6378137;
+    const e2 = 0.00669437999014;
+    for (const latDeg of [0, 28.4, 45, 70, 90])
+      for (const h of [8, 300, 12_000]) {
+        const lat = (latDeg * Math.PI) / 180;
+        const n = a / Math.sqrt(1 - e2 * Math.sin(lat) ** 2);
+        const x = (n + h) * Math.cos(lat);
+        const z = (n * (1 - e2) + h) * Math.sin(lat);
+        const r = Math.hypot(x, z);
+        const s = z / r;
+        const seen = r - a / Math.sqrt(1 + (e2 / (1 - e2)) * s * s);
+        expect(Math.abs(seen - h)).toBeLessThan(0.2);
+      }
+  });
+});

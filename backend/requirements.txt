@@ -15,3 +15,4 @@ cfgrib>=0.9.10
 eccodes>=1.7.0
 apscheduler>=3.10.0
 docker>=7.0.0
+tzdata

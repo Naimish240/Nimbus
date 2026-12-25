@@ -70,6 +70,17 @@ def run_wrf_expiry():
         logger.error(f"Error expiring WRF runs: {e}", exc_info=True)
 
 
+def run_sky_events():
+    """Score completed WRF runs that have no scores for /alerts yet (wrf/sky_events.py). A new run is
+    scored when it completes; this covers older runs and ones interrupted by a restart."""
+    try:
+        from wrf import sky_events
+
+        sky_events.ensure_all()
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error scoring sky events: {e}", exc_info=True)
+
+
 def _is_data_dir_empty(path: str) -> bool:
     """Return True if *path* has no .grib2 files, or only ones older than STALE_AFTER_S."""
     if not os.path.isdir(path):
@@ -142,6 +153,16 @@ def start_scheduler():
         coalesce=True,
     )
 
+    scheduler.add_job(
+        run_sky_events,
+        trigger=IntervalTrigger(minutes=15, timezone="UTC"),
+        id="sky_events_job",
+        name="Score completed WRF runs for /alerts (every 15 min)",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
     scheduler.start()
     logger.info("Forecast Download Scheduler started successfully.")
     for job in scheduler.get_jobs():
@@ -166,6 +187,7 @@ def start_scheduler():
     except Exception:  # noqa: BLE001
         logger.exception("Point cube bootstrap failed")
     threading.Thread(target=run_wrf_expiry, name="wrf-expiry-bootstrap", daemon=True).start()
+    threading.Thread(target=run_sky_events, name="sky-events-bootstrap", daemon=True).start()
     # And today's WRF run, if it was missed (the job is skipped when it already exists).
     threading.Thread(target=run_daily_wrf, name="daily-wrf-bootstrap", daemon=True).start()
 

@@ -1,4 +1,5 @@
 """Secrets, CORS, client IP trust and rate limiting."""
+import datetime as dt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -64,9 +65,12 @@ def test_submit_needs_header(monkeypatch):
 
     queued = []
     monkeypatch.setattr(wrf, "submit_job", lambda cfg: queued.append(cfg))
+    # Yesterday's 00Z: a fixed date would grow too old for the GFS archive.
+    start = dt.datetime.now(dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+    start -= dt.timedelta(days=1)
     body = {
         "domain_id": "d", "seed_model": "gfs", "center_lat": 28.6, "center_lon": 77.2,
-        "start_time": "2026-11-15T00:00:00", "end_time": "2026-11-15T06:00:00",
+        "start_time": start.isoformat(), "end_time": (start + dt.timedelta(hours=6)).isoformat(),
     }
     c = _client()
     assert c.post("/wrf/submit", json=body).status_code == 401
@@ -151,11 +155,12 @@ def test_limiter_evicts_old_ips_and_caps_memory():
 
 
 def test_middleware_limits_by_peer_not_spoofed_header():
+    from utils.rate_limiter import REQUESTS_PER_MINUTE
     import main
 
     # starlette's TestClient peer is "testclient"; spoofing X-Forwarded-For must not give a fresh bucket
     c = TestClient(main.app)
     codes = []
-    for i in range(105):
-        codes.append(c.get("/", headers={"X-Forwarded-For": f"203.0.113.{i}"}).status_code)
+    for i in range(REQUESTS_PER_MINUTE + 5):
+        codes.append(c.get("/", headers={"X-Forwarded-For": f"203.0.113.{i % 250}"}).status_code)
     assert 429 in codes

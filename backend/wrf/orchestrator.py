@@ -311,7 +311,7 @@ def _run_job_locked(job_id: str) -> None:
             _update(job_id, only_if=("RUNNING",), status="FAILED", finished_at=get_utc_now(),
                     error_msg="WRF terrain data (geog) is missing and could not be downloaded; see the log")
             return
-        prepare_run_dir(run_dir, {**config, "interval_h": 3,
+        prepare_run_dir(run_dir, {**config, "interval_h": 3, "output_minutes": s.output_minutes,
                                   "wps_geog_path": f"{cfg.CONTAINER_DATA}/{cfg.GEOG_SUBDIR}/"})
         try:
             stage_inputs(run_dir, config, s, cancelled=lambda: _status(job_id) != "RUNNING",
@@ -404,6 +404,12 @@ def _finish(job_id: str, exit_code: int) -> None:
         daily.after_success(job_id)  # a daily run deletes the earlier days' GFS seeds
     except Exception:  # noqa: BLE001 - housekeeping must not fail a finished run
         logger.exception("Daily-run cleanup failed for %s", job_id)
+    try:
+        from wrf import sky_events
+
+        sky_events.ensure_run(job_id)  # rainbow, lightning, sunrise and sunset scores for /alerts
+    except Exception:  # noqa: BLE001 - the forecast itself is fine; the scheduler tries again
+        logger.exception("Sky event scores failed for %s", job_id)
 
 
 # ── Housekeeping ───────────────────────────────────────────────────────────

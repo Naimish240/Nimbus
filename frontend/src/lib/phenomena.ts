@@ -348,7 +348,7 @@ export function strikeSites(v: Volume): StrikeSite[] {
   const f = fieldsOf(v);
   const stride = Math.max(1, Math.ceil(Math.sqrt((v.nx * v.ny) / 12_000)));
   const found: (StrikeSite & { x: number; y: number })[] = [];
-  const t = Date.parse(v.header.valid_time) / 3_600_000;
+  const t = Date.parse(v.header.valid_time) / 60_000;
   for (let y = 0; y < v.ny; y += stride) {
     for (let x = 0; x < v.nx; x += stride) {
       const i = y * v.nx + x;

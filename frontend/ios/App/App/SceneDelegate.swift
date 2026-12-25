@@ -4,7 +4,7 @@ import Capacitor
 /// A native shell that keeps the web content safely between the status bar and home indicator,
 /// matching Android's `nimbus_shell` (#090D12).
 class ShellViewController: UIViewController {
-    let bridgeViewController = CAPBridgeViewController()
+    let bridgeViewController = NimbusBridgeViewController()
 
     override func viewDidLoad() {
         super.viewDidLoad()

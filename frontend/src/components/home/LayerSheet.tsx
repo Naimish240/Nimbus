@@ -29,7 +29,7 @@ export function LayerSheet({
   runs,
   index,
   count,
-  stepHours,
+  offsets,
   timeText,
   dateText,
   onIndexChange,
@@ -60,7 +60,8 @@ export function LayerSheet({
   runs: WrfRun[];
   index: number;
   count: number;
-  stepHours: number;
+  /** Minutes from the first step to each step. */
+  offsets: number[];
   timeText: string;
   dateText: string;
   onIndexChange: (index: number) => void;
@@ -154,7 +155,7 @@ export function LayerSheet({
                           Forecast
                         </span>
                         <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-primary/20 text-primary border border-primary/30">
-                          {stepLabel(index, stepHours)}
+                          {stepLabel(index, offsets)}
                         </span>
                       </div>
                     </div>
@@ -171,7 +172,7 @@ export function LayerSheet({
                     variant="sheet"
                     index={index}
                     count={count}
-                    stepHours={stepHours}
+                    offsets={offsets}
                     onChange={onIndexChange}
                   />
                   <DataStamp

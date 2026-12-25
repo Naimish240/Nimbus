@@ -2,7 +2,7 @@ import type { Cesium, CesiumEntity, CesiumViewer } from "@/components/globe/type
 
 const IMAGERY_URL =
   import.meta.env["VITE_IMAGERY_URL"] ||
-  "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}.jpg";
+  "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2025_3857/default/GoogleMapsCompatible/{TileMatrix}/{TileRow}/{TileCol}.jpg";
 const TERRAIN_URL =
   import.meta.env["VITE_TERRAIN_URL"] ||
   "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer";
@@ -49,12 +49,14 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
     baseLayer: new C.ImageryLayer(
       new C.WebMapTileServiceImageryProvider({
         url: IMAGERY_URL,
-        layer: "s2cloudless-2020_3857",
+        layer: "s2cloudless-2025_3857",
         style: "default",
         format: "image/jpeg",
         tileMatrixSetID: "GoogleMapsCompatible",
         maximumLevel: 14,
-        credit: "Sentinel-2 cloudless · EOX · ESA",
+        // The wording EOX asks for. These tiles are for non-commercial use (CC BY-NC-SA 4.0).
+        credit:
+          '<a href="https://cloudless.eox.at" target="_blank" rel="noreferrer">EOxCloudless 2025</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025), <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>',
       }),
     ),
     contextOptions: { webgl: { alpha: false, antialias: true } },

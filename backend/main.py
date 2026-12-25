@@ -15,6 +15,7 @@ import routes.wrf as wrf
 import routes.volume as volume_routes
 import routes.point as point_routes
 import routes.status as status_routes
+import routes.alerts as alert_routes
 
 # Initialize logging before anything else
 setup_logging()
@@ -57,13 +58,14 @@ app.include_router(forecasts.router)
 app.include_router(wrf.router)
 app.include_router(volume_routes.router)
 app.include_router(status_routes.router)
+app.include_router(alert_routes.router)
 
 from utils.rate_limiter import IPRateLimitMiddleware
 
 # Middleware
 # Note: Middlewares are executed in reverse order of how they are added.
 # We add CORSMiddleware last so it runs first, before the rate limiter.
-app.add_middleware(IPRateLimitMiddleware, requests_per_minute=100)
+app.add_middleware(IPRateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins(),

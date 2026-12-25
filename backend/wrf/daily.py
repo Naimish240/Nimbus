@@ -2,7 +2,8 @@
 
 1. The location is set only through POST /wrf/daily/location with the WRF password
    (checked against WRF_RUN_PASSWORD in backend/.env; see utils/security.py).
-2. Every day a run is made for the last location sent; it changes only when a new one is sent.
+2. Every day a run is made for the last location sent, until a new one is sent or it is
+   turned off (POST /wrf/daily/stop, same password).
 3. (Frontend) where the run does not cover a place, GFS is shown, interpolated.
 4. Each run downloads its own GFS seed (the orchestrator stages it into <run>/input); once a new
    daily run has completed, the seeds of the earlier daily runs are deleted.
@@ -37,17 +38,20 @@ DOMAIN = dict(physics_suite="CONUS", seed_model="gfs")
 # coarser domains added around it (18 -> 6 -> 2 km; namelist_generator.domain_chain).
 DEFAULT_TARGET_DX_M = 2000
 DEFAULT_TARGET_SIZE_KM = 120.0
+# Past the next morning: from 00Z, 24 h end at 05:30 in India, before the sunrise that the evening's
+# notification is about.
+DEFAULT_HOURS = 30
 CYCLE_HOUR = 0               # the daily run starts from this GFS cycle
 PUBLISHED_AFTER_H = 4.5      # hours after the cycle time when its first 24-48 h are on NOMADS
 
 
 def daily_hours(s: Optional[cfg.WrfSettings] = None) -> int:
-    """Forecast length: WRF_DAILY_HOURS (default 24), capped by WRF_MAX_HOURS, in whole input steps."""
+    """Forecast length: WRF_DAILY_HOURS, capped by WRF_MAX_HOURS, in whole input steps."""
     s = s or cfg.load()
     try:
-        want = int(os.getenv("WRF_DAILY_HOURS", "24"))
+        want = int(os.getenv("WRF_DAILY_HOURS", str(DEFAULT_HOURS)))
     except ValueError:
-        want = 24
+        want = DEFAULT_HOURS
     hours = max(validation.INTERVAL_H, min(want, s.max_hours))
     return hours - hours % validation.INTERVAL_H
 
@@ -89,6 +93,20 @@ def save_location(lat: float, lon: float, hours: Optional[int] = None, projectio
         json.dump(state, f)
     os.replace(tmp, STATE_PATH)  # atomic: a crash never leaves half a file
     return state
+
+
+def stop() -> list:
+    """Turn the daily run off: forget the location and cancel daily runs that are still queued. A
+    run in progress is left to finish (it can be cancelled like any other). Returns the cancelled ids."""
+    from wrf import orchestrator  # late import: orchestrator imports heavy modules
+
+    try:
+        os.remove(STATE_PATH)
+    except FileNotFoundError:
+        pass
+    with SessionLocal() as db:
+        queued = [r.id for r in _daily_runs(db) if r.status == "QUEUED"]
+    return [i for i in queued if orchestrator.cancel_job(i)]
 
 
 def effective_hours(location: Dict[str, Any], s: Optional[cfg.WrfSettings] = None) -> int:

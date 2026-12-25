@@ -13,8 +13,8 @@ import re
 import shutil
 from typing import Any, Dict
 
-from wrf.namelist_generator import (DEFAULT_LAT, DEFAULT_LON, geog_data_res_for, generate_namelist_input,
-                                    generate_namelist_wps)
+from wrf.namelist_generator import (DEFAULT_LAT, DEFAULT_LON, DEFAULT_OUTPUT_MINUTES, OUTPUT_MINUTES_CHOICES,
+                                    geog_data_res_for, generate_namelist_input, generate_namelist_wps)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _GFS_NAME = re.compile(r'gfs\.t(\d\d)z\.pgrb2\.0p25\.f(\d{3})$')
@@ -63,6 +63,8 @@ def main() -> None:
     p.add_argument('--dx', type=int, default=6000, help='parent grid spacing in metres (nest: dx / 3)')
     p.add_argument('--size', type=int, default=100, help='grid points per side')
     p.add_argument('--physics', default='CONUS')
+    p.add_argument('--output-minutes', type=int, default=DEFAULT_OUTPUT_MINUTES, choices=OUTPUT_MINUTES_CHOICES,
+                   help='minutes between output times')
     p.add_argument('--no-nest', action='store_true', help='single domain, no 2 km nest')
     a = p.parse_args()
 
@@ -75,7 +77,7 @@ def main() -> None:
 
     cfg = dict(start_time=start, end_time=start + dt.timedelta(hours=a.hours), interval_h=a.interval,
                center_lat=a.lat, center_lon=a.lon, grid_dx_m=a.dx, e_we=a.size, e_sn=a.size,
-               physics_suite=a.physics, nest=not a.no_nest)
+               physics_suite=a.physics, nest=not a.no_nest, output_minutes=a.output_minutes)
     print(prepare_run_dir(a.out, cfg))
 
 

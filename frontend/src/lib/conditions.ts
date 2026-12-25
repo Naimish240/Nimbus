@@ -111,11 +111,12 @@ export interface DaySummary {
   label: string;
   hi: number | null;
   lo: number | null;
-  /** Total precipitation, mm (sum of hourly rates over the hours covered). */
+  /** Total precipitation, mm (each rate times the time it stands for). */
   precip: number;
   maxWind: number | null;
   /** The condition shown for the day: the most significant daytime one. */
   condition: Condition;
+  /** Hours of the day the forecast covers. */
   hours: number;
 }
 
@@ -139,6 +140,18 @@ const localDay = (ms: number) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+const MAX_STEP_H = 3; // IFS; a longer gap is missing data, not a longer step
+
+/** Hours each entry stands for: the time since the previous one (a WRF rate is the mean over that
+ *  time). Entries are 15 to 60 minutes apart inside a WRF run, 1 h in GFS and 3 h in IFS. */
+export function entryHours(hours: PointHour[]): number[] {
+  const t = hours.map((h) => Date.parse(h.time));
+  return t.map((ms, i) => {
+    const gap = i > 0 ? ms - t[i - 1]! : (t[1] ?? ms + 3_600_000) - ms;
+    return Math.min(MAX_STEP_H, gap / 3_600_000);
+  });
+}
+
 /** Group hours into local days (the viewer's time zone), as weather apps' daily rows. */
 export function dailySummaries(
   hours: PointHour[],
@@ -148,23 +161,25 @@ export function dailySummaries(
 ): DaySummary[] {
   const today = localDay(nowMs);
   const tomorrow = localDay(nowMs + 86_400_000);
-  const byDay = new Map<string, PointHour[]>();
-  for (const h of hours) {
+  const spans = entryHours(hours);
+  const byDay = new Map<string, { h: PointHour; span: number }[]>();
+  hours.forEach((h, i) => {
     const k = localDay(Date.parse(h.time));
-    if (k < today) continue;
-    byDay.set(k, [...(byDay.get(k) ?? []), h]);
-  }
+    if (k < today) return;
+    byDay.set(k, [...(byDay.get(k) ?? []), { h, span: spans[i]! }]);
+  });
   const out: DaySummary[] = [];
-  for (const [day, hs] of byDay) {
+  for (const [day, entries] of byDay) {
+    const hs = entries.map((e) => e.h);
     const temps = hs.map((h) => h.t2).filter((v): v is number => v !== null);
     const winds = hs.map((h) => h.wind_speed).filter((v): v is number => v !== null);
-    const conds = hs.map((h) => conditionOf(h, lat, lon));
+    const conds = entries.map((e) => ({ ...conditionOf(e.h, lat, lon), span: e.span }));
     const daytime = conds.filter((c) => !c.night);
     const pool = daytime.length ? daytime : conds;
     // Precip and cloud: the worst condition that lasts at least two hours (one wet hour should
     // not make a dry day "Rain"), else the most common one.
     const counts = new Map<ConditionKey, number>();
-    for (const c of pool) counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
+    for (const c of pool) counts.set(c.key, (counts.get(c.key) ?? 0) + c.span);
     const lasting = [...counts].filter(([, n]) => n >= 2).map(([k]) => k);
     const worst = lasting.sort((a, b) => SEVERITY.indexOf(b) - SEVERITY.indexOf(a))[0];
     const key = worst ?? pool[0]?.key ?? "clear";
@@ -186,10 +201,10 @@ export function dailySummaries(
       label,
       hi: temps.length ? Math.max(...temps) : null,
       lo: temps.length ? Math.min(...temps) : null,
-      precip: hs.reduce((s, h) => s + (h.precip ?? 0), 0),
+      precip: entries.reduce((s, e) => s + (e.h.precip ?? 0) * e.span, 0),
       maxWind: winds.length ? Math.max(...winds) : null,
       condition,
-      hours: hs.length,
+      hours: Math.round(entries.reduce((s, e) => s + e.span, 0)),
     });
   }
   return out;
