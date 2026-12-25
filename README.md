@@ -198,7 +198,8 @@ The other settings are explained in `backend/.env.example`.
 
 When a run finishes, the server scores it for sky events. Phones fetch the result about twice a day and
 schedule their own notifications, so there is no push service such as Firebase, and the server keeps no list
-of saved places or devices. The app sends coordinates rounded to about 1 km, never the names of places.
+of saved places or devices. Alert requests send
+coordinates rounded to about 1 km, never the names of saved places.
 
 Alerts are forecasts, not live observations: follow your local weather service for storm warnings.
 
