@@ -19,6 +19,8 @@ import { LayerSheet, type SheetPage } from "@/components/home/LayerSheet";
 import { SceneNotice } from "@/components/home/SceneNotice";
 import { PinnedProfilePanel, type PinTab } from "@/components/home/PinnedProfilePanel";
 import { SettingsModal } from "@/components/SettingsModal";
+import { PlacesSheet } from "@/components/PlacesSheet";
+import type { PlaceDraft } from "@/components/AddPlace";
 import type { LayerToggles, WeatherFeature, WeatherGlobeHandle } from "@/components/WeatherGlobe";
 import { useTimeline } from "@/hooks/use-timeline";
 import { gridQuery, profileQuery, volumeQuery, wrfRunsQuery, wrfVolumeQuery } from "@/lib/api";
@@ -48,6 +50,7 @@ import { DEFAULT_CAMERA } from "@/components/globe/scene";
 import type { SliceAxis } from "@/components/globe/types";
 import { formatClock, formatDay, nearestIndex, stepOffsets } from "@/lib/time";
 import { SkyAlerts, syncAlerts } from "@/lib/sky-alerts";
+import { loadPlaces } from "@/lib/places";
 import { startAppWalkthrough } from "@/lib/walkthrough";
 import { isLite } from "@/lib/device-tier";
 
@@ -60,6 +63,7 @@ const WeatherMap2D = lazy(() => import("@/components/WeatherMap2D"));
 const WrfPanel = lazy(() =>
   import("@/components/home/WrfPanel").then((m) => ({ default: m.WrfPanel })),
 );
+const AddPlace = lazy(() => import("@/components/AddPlace").then((m) => ({ default: m.AddPlace })));
 const ForecastPanel = lazy(() =>
   import("@/components/home/ForecastPanel").then((m) => ({ default: m.ForecastPanel })),
 );
@@ -84,6 +88,9 @@ export const Route = createFileRoute("/")({
   }),
   component: AtmosphericFinder,
 });
+
+/** Where the map opens. */
+const START: LatLon = { lat: 20.59, lon: 78.96 };
 
 const MODEL_KEY = "nimbus_forecast_model";
 // A low-end phone decodes and holds less: one step ahead, and passed steps are let go sooner.
@@ -155,10 +162,7 @@ function AtmosphericFinder() {
 
   const [mobilePinTab, setMobilePinTab] = useState<PinTab>("overview");
   const [selectedProfile, setSelectedProfile] = useState<LatLon | null>(null);
-  const [location, setLocation] = useState<{ lon: number; lat: number }>({
-    lon: 78.96,
-    lat: 20.59,
-  });
+  const [location, setLocation] = useState<LatLon>(START);
   const [forecastModel, setForecastModel] = useState<Source>(loadModel);
   const [wrfOpen, setWrfOpen] = useState(false);
   const [wrfTab, setWrfTab] = useState<WrfTab>("daily");
@@ -302,6 +306,29 @@ function AtmosphericFinder() {
     });
     return () => void listener.then((l) => l.remove());
   }, [openMoment]);
+
+  // ── Saved places ─────────────────────────────────────────────────────────
+  const [placesOpen, setPlacesOpen] = useState(false);
+  const [placeDraft, setPlaceDraft] = useState<PlaceDraft | null>(null);
+  const [placeProblem, setPlaceProblem] = useState<string | null>(null);
+  const openPlaces = () => {
+    setPlaceProblem(null);
+    setPlacesOpen(true);
+  };
+  const closePlaces = useCallback(() => setPlacesOpen(false), []);
+  const closeDraft = useCallback(() => setPlaceDraft(null), []);
+  /** Open the map to move saved place `index`, or to add one, starting from what is on screen. */
+  const editPlace = (index?: number) => {
+    const saved = index === undefined ? undefined : loadPlaces()[index];
+    if (saved) return setPlaceDraft({ at: saved, edit: index });
+    // Where the app starts is nobody's choice: show the country, not a field in the middle of it.
+    const untouched = activeCoord.lat === START.lat && activeCoord.lon === START.lon;
+    setPlaceDraft({ at: activeCoord, zoom: untouched ? 5 : 12 });
+  };
+  const covered = useMemo(
+    () => (runsQ.isSuccess ? runs.map((r) => r.bbox) : undefined),
+    [runsQ.isSuccess, runs],
+  );
 
   // ── Data ─────────────────────────────────────────────────────────────────
   // Wait for the real valid times: the local stand-in list would ask for hours that may not exist.
@@ -660,6 +687,7 @@ function AtmosphericFinder() {
           setWrfOpen(false);
           setForecastOpen((o) => !o);
         }}
+        onOpenPlaces={openPlaces}
         forecastActive={forecastOpen}
         location={location}
         source={pinSource}
@@ -673,7 +701,7 @@ function AtmosphericFinder() {
       <SceneNotice message={sceneNotice} />
 
       {view === "2d" && !selectedProfile && !wrfOpen && !forecastOpen && (
-        <HowToPanel onRunTour={handleRunTour} />
+        <HowToPanel onRunTour={handleRunTour} onOpenPlaces={openPlaces} />
       )}
 
       {selectedProfile && (
@@ -698,6 +726,7 @@ function AtmosphericFinder() {
             setView("3d");
             setSelectedProfile(null);
           }}
+          onSavePlace={(at) => setPlaceDraft({ at })}
           onClose={() => setSelectedProfile(null)}
         />
       )}
@@ -772,6 +801,7 @@ function AtmosphericFinder() {
               setSelectedProfile(null);
               if (view === "3d") setGlobeKey((k) => k + 1);
             }}
+            onSavePlace={(at) => setPlaceDraft({ at })}
             onSpot={(s) => {
               const at = Date.parse(s.time);
               const sun = solarPosition(s.lat, s.lon, new Date(at));
@@ -800,7 +830,11 @@ function AtmosphericFinder() {
 
       <SettingsModal
         open={settingsOpen}
-        mapPlace={activeCoord}
+        onEditPlace={(k) => {
+          handleCloseSettings();
+          openPlaces();
+          editPlace(k);
+        }}
         onClose={handleCloseSettings}
         onOpenWrf={(tab) => {
           setForecastOpen(false);
@@ -814,6 +848,24 @@ function AtmosphericFinder() {
         forecastModel={onWrf ? loadModel() : forecastModel}
         onForecastModelChange={(model) => handleModelChange(parseSource(model))}
       />
+
+      {placesOpen && !placeDraft && (
+        <PlacesSheet onClose={closePlaces} onEditPlace={editPlace} problem={placeProblem} />
+      )}
+      <Suspense>
+        {placeDraft && (
+          <AddPlace
+            draft={placeDraft}
+            covered={covered}
+            onClose={closeDraft}
+            onSaved={(problem) => {
+              setPlaceProblem(problem);
+              setPlaceDraft(null);
+              setPlacesOpen(true);
+            }}
+          />
+        )}
+      </Suspense>
     </main>
   );
 }

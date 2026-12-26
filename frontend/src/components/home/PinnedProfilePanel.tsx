@@ -1,4 +1,4 @@
-import { Activity, Globe, Thermometer } from "lucide-react";
+import { Activity, Bell, Globe, Thermometer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import SoundingChart from "@/components/SoundingChart";
 import { DataStamp } from "@/components/home/DataStamp";
@@ -28,6 +28,7 @@ export function PinnedProfilePanel({
   onIndexChange,
   onTogglePlay,
   onLaunch3D,
+  onSavePlace,
   onClose,
 }: {
   point: LatLon;
@@ -47,6 +48,7 @@ export function PinnedProfilePanel({
   onIndexChange: (index: number) => void;
   onTogglePlay: () => void;
   onLaunch3D: (point: LatLon) => void;
+  onSavePlace: (point: LatLon) => void;
   onClose: () => void;
 }) {
   return (
@@ -69,6 +71,15 @@ export function PinnedProfilePanel({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSavePlace(point)}
+              aria-label="Save this place for sky alerts"
+              title="Save this place for sky alerts"
+              className="rounded-xl border border-white/20 bg-white/10 p-2 text-primary transition-all hover:bg-white/20 sm:p-2.5"
+            >
+              <Bell className="h-4 w-4 sm:h-5 sm:w-5" />
+            </button>
             {view === "2d" ? (
               <Button
                 id="tour-launch-3d-btn"

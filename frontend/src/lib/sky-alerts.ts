@@ -142,6 +142,25 @@ export async function applyAlertSettings(s: AlertSettings): Promise<AlertStatus>
   return SkyAlerts.configure(request(s));
 }
 
+/** After a place was saved: ask to notify if needed, turn alerts on (`wanted`) and pass on the places.
+ *  Returns what went wrong, in words, or null. */
+export async function enableAlerts(wanted: boolean): Promise<string | null> {
+  const s = loadAlertSettings();
+  try {
+    if (wanted && !s.enabled) {
+      const answer = await SkyAlerts.requestPermissions();
+      if (answer.notifications !== "granted") return BLOCKED;
+    }
+    await applyAlertSettings({ ...s, enabled: s.enabled || wanted });
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+export const BLOCKED =
+  "Notifications are blocked. Allow them for Nimbus in the phone's settings, then turn alerts on here.";
+
 /** On opening the app: pass on a changed server address, and fetch if the last time was a while ago. */
 export async function syncAlerts(): Promise<void> {
   const next = request(loadAlertSettings());

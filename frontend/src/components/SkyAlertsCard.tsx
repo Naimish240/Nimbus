@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Capacitor } from "@capacitor/core";
-import { Bell, Loader2, MapPin, Trash2 } from "lucide-react";
+import { Bell, Loader2, MapPin, Plus, Trash2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
-import type { LatLon } from "@/lib/api-types";
 import {
   ALERT_LABELS,
   ALERT_TYPES,
   applyAlertSettings,
+  BLOCKED,
   loadAlertSettings,
   SkyAlerts,
   type AlertSettings,
@@ -17,10 +17,8 @@ import {
   loadPlaces,
   MAX_PLACES,
   placeText,
-  samePlace,
   savePlaces,
   usePlaces,
-  withPlace,
   type SavedPlace,
 } from "@/lib/places";
 
@@ -39,13 +37,20 @@ const hourText = (h: number) =>
   new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const whenText = (ms: number) =>
   new Date(ms).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
-/** The saved places, and settings for the phone's sky notifications. `mapPlace`: the point in view on the main screen. */
-export function SkyAlertsCard({ mapPlace }: { mapPlace: LatLon | undefined }) {
+/** The saved places, and settings for the phone's sky notifications. `onEditPlace` opens the map to
+ *  add a place, or to move the one with that number. */
+export function SkyAlertsCard({
+  onEditPlace,
+  firstProblem = null,
+}: {
+  onEditPlace: (index?: number) => void;
+  firstProblem?: string | null;
+}) {
   const [settings, setSettings] = useState<AlertSettings>(loadAlertSettings);
   const [status, setStatus] = useState<AlertStatus | null>(null);
   const places = usePlaces();
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(firstProblem);
   const available = Capacitor.isPluginAvailable("SkyAlerts");
 
   useEffect(() => {
@@ -76,21 +81,16 @@ export function SkyAlertsCard({ mapPlace }: { mapPlace: LatLon | undefined }) {
   const toggle = async (enabled: boolean) => {
     if (!enabled) return save({ ...settings, enabled });
     if (!loadPlaces().some((p) => p.alerts)) {
-      if (!mapPlace || places.length > 0)
-        return setProblem("Turn alerts on for at least one place first.");
-      savePlaces(withPlace([], mapPlace));
+      // Never guess the place: choosing one there turns the alerts on.
+      if (places.length === 0) return onEditPlace();
+      return setProblem("Turn alerts on for at least one place first.");
     }
     const answer = await SkyAlerts.requestPermissions().catch(() => null);
-    if (answer?.notifications !== "granted")
-      return setProblem(
-        "Notifications are blocked. Allow them for Nimbus in the phone's settings.",
-      );
+    if (answer?.notifications !== "granted") return setProblem(BLOCKED);
     return save({ ...settings, enabled });
   };
 
   const quiet = settings.quiet;
-  const canAdd =
-    mapPlace && places.length < MAX_PLACES && !places.some((p) => samePlace(p, mapPlace));
 
   return (
     <div className="p-4 sm:p-5 rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg space-y-3">
@@ -115,12 +115,21 @@ export function SkyAlertsCard({ mapPlace }: { mapPlace: LatLon | undefined }) {
       <ul className="space-y-2" aria-label="Saved places">
         {places.length === 0 && (
           <li className="text-xs text-muted-foreground">
-            No saved places yet. Tap the map, then save that point here.
+            No places yet. Add one to know when its sky is worth a look.
           </li>
         )}
         {places.map((p, k) => (
           <li key={placeText(p)} className="flex items-center gap-2 text-xs">
-            <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`Move ${p.name} on the map`}
+              title="Move on the map"
+              onClick={() => onEditPlace(k)}
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary/15 text-primary hover:bg-primary/25 disabled:opacity-50"
+            >
+              <MapPin className="h-4 w-4" />
+            </button>
             <span className="min-w-0 flex-1">
               <input
                 aria-label={`Name of place ${k + 1}`}
@@ -162,14 +171,14 @@ export function SkyAlertsCard({ mapPlace }: { mapPlace: LatLon | undefined }) {
           </li>
         ))}
       </ul>
-      {canAdd && (
+      {places.length < MAX_PLACES && (
         <button
           type="button"
           disabled={busy}
-          onClick={() => setPlaces(withPlace(places, mapPlace))}
-          className="rounded-xl border border-white/15 bg-white/10 px-3 py-2 font-mono text-xs text-foreground transition-colors hover:bg-white/20 disabled:opacity-50"
+          onClick={() => onEditPlace()}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-primary/40 bg-primary/15 px-3 py-3 text-sm font-semibold text-primary transition-colors hover:bg-primary/25 disabled:opacity-50"
         >
-          Save map point ({placeText(mapPlace)})
+          <Plus className="h-4 w-4" /> Add a place
         </button>
       )}
 

@@ -1,6 +1,12 @@
-import { Compass, Play } from "lucide-react";
+import { Bell, ChevronRight, Compass, Play } from "lucide-react";
 
-export function HowToPanel({ onRunTour }: { onRunTour: () => void }) {
+export function HowToPanel({
+  onRunTour,
+  onOpenPlaces,
+}: {
+  onRunTour: () => void;
+  onOpenPlaces: () => void;
+}) {
   return (
     <div
       id="tour-2d-instructions"
@@ -37,6 +43,15 @@ export function HowToPanel({ onRunTour }: { onRunTour: () => void }) {
             </span>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={onOpenPlaces}
+          className="flex w-full items-center gap-2.5 rounded-xl border border-primary/30 bg-primary/15 p-3 text-left text-sm font-semibold text-foreground hover:bg-primary/25"
+        >
+          <Bell className="h-4 w-4 shrink-0 text-primary" />
+          <span className="flex-1">Get rainbow and storm alerts for your place</span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        </button>
       </div>
     </div>
   );

@@ -26,7 +26,7 @@ import {
 import { pointForecastQuery } from "@/lib/api";
 import type { LatLon, NearbySpot, PointHour, PointSource } from "@/lib/api-types";
 import { NearbySpots } from "@/components/home/NearbySpots";
-import { MAX_PLACES, placeText, samePlace, savePlaces, usePlaces, withPlace } from "@/lib/places";
+import { MAX_PLACES, placeText, samePlace, usePlaces } from "@/lib/places";
 import { isWrf, pointSourceParam, type Source } from "@/lib/sources";
 import {
   compass,
@@ -155,6 +155,7 @@ export function ForecastPanel({
   onClose,
   onPlace,
   onSpot,
+  onSavePlace,
 }: {
   point: LatLon;
   /** The source chosen in the model selector: auto, gfs, ifs or one WRF run. */
@@ -164,6 +165,7 @@ export function ForecastPanel({
   onPlace: (place: LatLon) => void;
   /** Show a better spot nearby, at its time. */
   onSpot: (spot: NearbySpot) => void;
+  onSavePlace: (place: LatLon) => void;
 }) {
   const places = usePlaces();
   const saved = places.some((p) => samePlace(p, point));
@@ -227,7 +229,7 @@ export function ForecastPanel({
         {!saved && places.length < MAX_PLACES && (
           <button
             type="button"
-            onClick={() => savePlaces(withPlace(places, point))}
+            onClick={() => onSavePlace(point)}
             className="shrink-0 rounded-full border border-dashed border-white/25 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
           >
             + Save this place

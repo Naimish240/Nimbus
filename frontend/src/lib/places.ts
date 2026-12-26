@@ -12,7 +12,7 @@ export interface SavedPlace extends LatLon {
 
 /** As many as the server plans for in one request (MAX_PLACES in backend/routes/alerts.py). */
 export const MAX_PLACES = 8;
-const MAX_NAME = 24;
+export const MAX_NAME = 24;
 const KEY = "nimbus_places";
 const ALERTS_KEY = "nimbus_sky_alerts";
 
@@ -79,12 +79,29 @@ export function savePlaces(places: SavedPlace[]): SavedPlace[] {
   return cache;
 }
 
-/** Add a place, unless it is saved already or the list is full. */
-export function withPlace(places: SavedPlace[], p: LatLon, name?: string): SavedPlace[] {
-  if (places.length >= MAX_PLACES || places.some((x) => samePlace(x, p))) return places;
-  const fallback = places.length === 0 ? "Home" : `Place ${places.length + 1}`;
-  return [...places, { lat: p.lat, lon: p.lon, name: name?.trim() || fallback, alerts: true }];
+/** Save a new place, or change place number `edit`. Returns why not, in words, when it cannot. */
+export function putPlace(
+  places: SavedPlace[],
+  p: SavedPlace,
+  edit?: number,
+): SavedPlace[] | string {
+  const same = places.find((x, k) => k !== edit && samePlace(x, p));
+  if (same) return `This spot is saved already, as ${same.name}.`;
+  if (edit !== undefined && places[edit])
+    return places.map((x, k) => (k === edit ? named(p, x) : x));
+  if (places.length >= MAX_PLACES)
+    return `You can save ${MAX_PLACES} places. Remove one to add another.`;
+  return [...places, named(p)];
 }
+
+const named = (p: SavedPlace, old?: SavedPlace): SavedPlace => ({
+  ...p,
+  name: p.name.trim() || old?.name || placeText(p),
+});
+
+/** Names offered for a new place: the usual ones that are not taken. */
+export const suggestedNames = (places: SavedPlace[]): string[] =>
+  ["Home", "Work", "Favourite spot"].filter((n) => !places.some((p) => p.name === n)).slice(0, 2);
 
 export function usePlaces(): SavedPlace[] {
   return useSyncExternalStore((l) => {

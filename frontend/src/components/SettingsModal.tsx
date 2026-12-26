@@ -19,7 +19,6 @@ import {
   Zap,
 } from "lucide-react";
 import { SkyAlertsCard } from "@/components/SkyAlertsCard";
-import type { LatLon } from "@/lib/api-types";
 import { syncAlerts } from "@/lib/sky-alerts";
 import { getApiBaseUrl, setApiBaseUrl, resetApiBaseUrl } from "@/lib/config";
 
@@ -32,7 +31,7 @@ export interface SettingsModalProps {
   forecastModel?: string;
   onForecastModelChange?: (model: string) => void;
   /** The point in view on the main screen, offered as the place for sky alerts. */
-  mapPlace?: LatLon;
+  onEditPlace?: (index?: number) => void;
 }
 
 export function SettingsModal({
@@ -42,7 +41,7 @@ export function SettingsModal({
   onOpenWrf,
   forecastModel = "auto",
   onForecastModelChange,
-  mapPlace,
+  onEditPlace,
 }: SettingsModalProps) {
   const [apiUrl, setApiUrlState] = useState(getApiBaseUrl());
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -347,7 +346,7 @@ export function SettingsModal({
             )}
           </div>
 
-          <SkyAlertsCard mapPlace={mapPlace} />
+          {onEditPlace && <SkyAlertsCard onEditPlace={onEditPlace} />}
 
           {/* User Preferences Card */}
           <div className="p-4 sm:p-5 rounded-2xl border border-white/15 bg-white/[0.07] backdrop-blur-xl shadow-lg space-y-3.5">

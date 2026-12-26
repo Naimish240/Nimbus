@@ -1,4 +1,4 @@
-import { CloudSun, Compass, Map, PersonStanding, Settings } from "lucide-react";
+import { Bell, CloudSun, Compass, Map, PersonStanding, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { LatLon } from "@/lib/api-types";
 import { placeText } from "@/lib/places";
@@ -11,6 +11,7 @@ export function AppHeader({
   onStand,
   onOpenSettings,
   onOpenForecast,
+  onOpenPlaces,
   forecastActive,
   source,
 }: {
@@ -24,6 +25,7 @@ export function AppHeader({
   onStand: () => void;
   onOpenSettings: () => void;
   onOpenForecast: () => void;
+  onOpenPlaces: () => void;
   forecastActive: boolean;
 }) {
   return (
@@ -79,6 +81,18 @@ export function AppHeader({
             <span className="hidden sm:inline">Return to Map</span>
           </Button>
         )}
+
+        {/* On a phone the 3D view already fills this row. */}
+        <button
+          type="button"
+          onClick={onOpenPlaces}
+          aria-label="Places and sky alerts"
+          title="Your places and their sky alerts"
+          className={`glass-pill cursor-pointer items-center gap-1.5 px-3 py-2 font-mono text-xs font-medium text-foreground transition-colors hover:text-primary ${view === "3d" ? "hidden sm:flex" : "flex"}`}
+        >
+          <Bell className="h-4 w-4 text-primary" />
+          <span className="hidden sm:inline">Alerts</span>
+        </button>
 
         <button
           id="tour-forecast-btn"

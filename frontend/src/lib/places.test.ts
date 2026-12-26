@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PLACES, parsePlaces, placeFromOldSettings, withPlace } from "./places";
+import { parsePlaces, placeFromOldSettings } from "./places";
 
 describe("saved places", () => {
   it("drops damaged entries and fills in what is missing", () => {
@@ -14,13 +14,5 @@ describe("saved places", () => {
       { lat: 28.6, lon: 77.2, name: "Home", alerts: true },
     ]);
     expect(placeFromOldSettings('{"place":null}')).toEqual([]);
-  });
-
-  it("adds each place once, up to the limit", () => {
-    let list = withPlace([], { lat: 0, lon: 0 });
-    expect(withPlace(list, { lat: 0.001, lon: 0 })).toBe(list);
-    for (let i = 1; i < 20; i++) list = withPlace(list, { lat: i, lon: 0 });
-    expect(list).toHaveLength(MAX_PLACES);
-    expect(list.map((p) => p.name).slice(0, 2)).toEqual(["Home", "Place 2"]);
   });
 });
