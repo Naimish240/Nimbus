@@ -1,4 +1,6 @@
+import { cheapHeights } from "@/components/globe/ground-height";
 import type { Cesium, CesiumEntity, CesiumViewer } from "@/components/globe/types";
+import { isLite, isPhone } from "@/lib/device-tier";
 
 const IMAGERY_URL =
   import.meta.env["VITE_IMAGERY_URL"] ||
@@ -22,10 +24,18 @@ async function addOSMBuildings(viewer: CesiumViewer, Cesium: Cesium) {
     Cesium.Ion.defaultAccessToken = token;
     const tileset = await Cesium.createOsmBuildingsAsync();
     tileset.style = new Cesium.Cesium3DTileStyle({ color: "color('#f8fafc', 0.95)" });
-    if (!viewer.isDestroyed?.()) viewer.scene.primitives.add(tileset);
+    if (viewer.isDestroyed?.()) return;
+    viewer.scene.primitives.add(tileset);
+    tileset.loadProgress.addEventListener(() => viewer.scene.requestRender());
+    viewer.scene.requestRender();
   } catch (e) {
     console.error("OSM Buildings load error:", e);
   }
+}
+
+/** The most a phone renders: its own pixel ratio, up to 1.5. */
+export function maxPhoneScale(): number {
+  return Math.min(1.5, Math.max(1.0, window.devicePixelRatio || 1));
 }
 
 /** Create the viewer with the satellite base layer, lighting, roads overlay, terrain and buildings. */
@@ -34,7 +44,10 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
   const setRoadsVisible = (visible: boolean) => {
     roadsVisible = visible;
     if (roads) roads.show = visible;
+    if (!viewer.isDestroyed?.()) viewer.scene.requestRender();
   };
+  const phone = isPhone();
+  const lite = isLite();
   const viewer = new C.Viewer(container, {
     baseLayerPicker: false,
     geocoder: false,
@@ -59,13 +72,19 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
           '<a href="https://cloudless.eox.at" target="_blank" rel="noreferrer">EOxCloudless 2025</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2025), <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>',
       }),
     ),
-    contextOptions: { webgl: { alpha: false, antialias: true } },
+    contextOptions: { webgl: { alpha: false, antialias: !lite } },
+    // Frames are drawn when something changes (see render-driver.ts), not all the time.
+    requestRenderMode: true,
+    maximumRenderTimeChange: Infinity,
+    // Cesium's default is 4 samples per pixel: too many for a phone's GPU.
+    msaaSamples: lite ? 1 : phone ? 2 : 4,
   });
 
   // Dev builds expose the viewer for debugging and visual checks from the console.
   if (import.meta.env.DEV)
     (window as unknown as { __nimbusViewer?: CesiumViewer }).__nimbusViewer = viewer;
 
+  cheapHeights(viewer.scene);
   viewer.scene.globe.enableLighting = true;
   viewer.scene.globe.dynamicAtmosphereLighting = true;
   viewer.scene.globe.depthTestAgainstTerrain = true;
@@ -76,14 +95,13 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
   viewer.scene.fog.enabled = true;
   viewer.scene.fog.density = 0.0002;
   // Render at the screen's native resolution on desktops. Phones have 2-3x pixel ratios on
-  // small GPUs: 3x means 9x the pixels for the volumetric march, so cap them at 1.5x and let
-  // terrain and imagery tiles be a little coarser (fewer tile loads on mobile data too).
-  const phone =
-    (window.matchMedia?.("(pointer: coarse)").matches ?? false) ||
-    Math.min(window.screen?.width ?? 1e4, window.screen?.height ?? 1e4) < 700;
+  // small GPUs: 3x means 9x the pixels for the volumetric march, so cap them at 1.5x (cheap ones
+  // start at 1x; see render-governor.ts) and let terrain and imagery tiles be a little coarser
+  // (fewer tile loads on mobile data too).
   const dpr = window.devicePixelRatio || 1;
-  viewer.resolutionScale = phone ? Math.min(1.5, Math.max(1.0, dpr)) : Math.max(1.0, dpr);
-  if (phone) viewer.scene.globe.maximumScreenSpaceError = 3;
+  viewer.resolutionScale = lite ? 1 : phone ? maxPhoneScale() : Math.max(1.0, dpr);
+  if (phone) viewer.scene.globe.maximumScreenSpaceError = lite ? 4 : 3;
+  if (lite) viewer.scene.globe.tileCacheSize = 50; // Cesium keeps 100
 
   // Transparent Roads & Highway Overlay Layer (ArcGIS World Transportation)
   C.ArcGisMapServerImageryProvider.fromUrl(
@@ -95,6 +113,7 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
       roadsLayer.alpha = 0.95;
       roadsLayer.show = roadsVisible;
       roads = roadsLayer;
+      viewer.scene.requestRender();
     })
     .catch((err: unknown) => {
       console.error("ArcGIS World Transportation load error:", err);
@@ -114,10 +133,13 @@ export function createViewer(C: Cesium, container: HTMLElement, roadsVisible: bo
   viewer.scene.globe.depthTestAgainstTerrain = false;
   C.ArcGISTiledElevationTerrainProvider.fromUrl(TERRAIN_URL)
     .then((t: CesiumEntity) => {
-      if (!viewer.isDestroyed?.()) viewer.scene.terrainProvider = t;
+      if (viewer.isDestroyed?.()) return;
+      viewer.scene.terrainProvider = t;
+      viewer.scene.requestRender();
     })
     .catch((e: unknown) => console.error("ArcGIS Terrain error:", e));
-  void addOSMBuildings(viewer, C);
+  // Buildings cost memory and draw calls that a cheap phone does not have.
+  if (!lite) void addOSMBuildings(viewer, C);
 
   return { viewer, setRoadsVisible };
 }

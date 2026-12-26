@@ -1,3 +1,4 @@
+import { groundHeight } from "@/components/globe/ground-height";
 import { archFrame, archVertices, bowColor, skyAlpha, type ArchVertex } from "@/lib/arch";
 import type {
   CesiumEntity,
@@ -111,7 +112,10 @@ export function createArchLayer(): GlobeLayer {
     const bow = ctx.rainbow;
     if (!bow) return;
     const groundM =
-      viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(ctx.center.lon, ctx.center.lat)) ?? 0;
+      groundHeight(
+        viewer.scene.globe,
+        C.Cartographic.fromDegrees(ctx.center.lon, ctx.center.lat),
+      ) ?? 0;
     const range = cameraRange(ctx, groundM);
     builtBucket = bucketOf(range);
     const frame = archFrame(range);
@@ -153,7 +157,8 @@ export function createArchLayer(): GlobeLayer {
     const ctx = current;
     if (!ctx || !primitive) return;
     const groundM =
-      ctx.viewer.scene.globe.getHeight(
+      groundHeight(
+        ctx.viewer.scene.globe,
         ctx.C.Cartographic.fromDegrees(ctx.center.lon, ctx.center.lat),
       ) ?? 0;
     if (bucketOf(cameraRange(ctx, groundM)) !== builtBucket) rebuild(ctx);

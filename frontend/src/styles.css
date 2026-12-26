@@ -675,3 +675,129 @@ input[type="range"]::-webkit-slider-thumb {
   display: none !important;
 }
 
+/* ── Phones ───────────────────────────────────────────────────────────────
+   Every backdrop-filter over the live globe is blurred again on each frame it draws, which is the
+   dearest thing the interface does in an Android WebView. main.tsx sets data-phone and data-lite
+   on <html>. These rules are outside the layers, so they beat the utilities. */
+
+@layer base {
+  /* In the base layer, so a utility such as touch-none still wins. */
+  button,
+  a,
+  label,
+  select,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  @media (pointer: coarse) {
+    html {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Answer the finger at once, in place of the tap highlight. */
+    :is(button, [role="button"]):active:not(:disabled) {
+      opacity: 0.7;
+    }
+  }
+}
+
+/* Smaller radii: the cost grows with the radius, and a small screen hides the difference. */
+html[data-phone]:not([data-lite]) {
+  --blur-md: 8px;
+  --blur-xl: 10px;
+  --blur-2xl: 14px;
+  --blur-3xl: 16px;
+}
+html[data-phone]:not([data-lite])
+  :is(.glass-sheet, .glass-pill, .glass-fab, .glass-tooltip, .glass-profile) {
+  -webkit-backdrop-filter: blur(14px) saturate(1.6);
+  backdrop-filter: blur(14px) saturate(1.6);
+}
+/* A blurred panel inside a blurred panel only sees its parent, so its blur cannot be seen. */
+html[data-phone] :is(.glass-sheet, .glass-pill, [class*="backdrop-blur"]) [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Low-end phones: no glass at all, and surfaces solid enough to read over cloud and snow. */
+html[data-lite] {
+  --panel: oklch(0.21 0.03 250);
+  /* Lighter than usual, to keep 4.5:1 on a light card over a bright map. */
+  --muted-foreground: oklch(0.75 0 0);
+}
+html[data-lite] *,
+html[data-lite] *::before,
+html[data-lite] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-lite] :is(.glass-sheet, .glass-pill, .glass-fab, .glass-tooltip, .glass-profile),
+html[data-lite] :is(.bg-panel\/80, .bg-panel\/85, .bg-panel\/90) {
+  background-color: oklch(0.21 0.03 250 / 0.94);
+}
+/* The dark sheets. Light cards on them (bg-white/x) keep their tint, so they still read as cards. */
+html[data-lite]
+  :is(
+    .bg-slate-900\/40,
+    .bg-slate-900\/45,
+    .bg-slate-900\/55,
+    .bg-slate-900\/60,
+    .bg-slate-900\/70
+  ) {
+  background-color: rgb(15 23 42 / 0.95);
+}
+/* Behind a full-screen dialog, dim instead of blur. */
+html[data-lite] .fixed.inset-0.backdrop-blur-md {
+  background-color: rgb(2 6 23 / 0.7);
+}
+html[data-lite] .driver-popover {
+  background: rgb(15 23 42 / 0.97) !important;
+}
+
+html[data-lite]
+  :is(
+    .shadow-lg,
+    .shadow-xl,
+    .shadow-2xl,
+    [class*="shadow-["],
+    .glass-sheet,
+    .glass-pill,
+    .glass-fab,
+    .glass-tooltip,
+    .glass-profile,
+    .driver-popover
+  ) {
+  box-shadow: none !important;
+}
+/* Only what the compositor or a cheap repaint can animate, and briefly. */
+html[data-lite]
+  :is(
+    .transition-all,
+    .glass-fab,
+    .glass-tooltip,
+    .driver-popover-footer-btn,
+    .driver-popover-close-btn
+  ) {
+  transition-property:
+    color, background-color, border-color, opacity, transform, translate, scale !important;
+  transition-duration: 150ms !important;
+}
+html[data-lite] :is(.transition-transform, .glass-sheet, .glass-profile) {
+  transition-duration: 200ms !important;
+}
+html[data-lite] .animate-in {
+  animation-duration: 120ms !important;
+}
+/* Endless animations keep the screen redrawing. Spinners stay: they say something is loading. */
+html[data-lite] :is(.animate-pulse, .animate-bounce) {
+  animation: none !important;
+}
+html[data-lite] .animate-ping {
+  display: none;
+}
+/* A filter over the whole map is redone as it moves; fading over the dark ground is nearly free. */
+html[data-lite] .leaflet-tile-pane {
+  filter: none;
+  opacity: 0.75;
+}

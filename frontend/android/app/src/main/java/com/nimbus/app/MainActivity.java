@@ -15,4 +15,23 @@ public class MainActivity extends BridgeActivity {
         boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         WebView.setWebContentsDebuggingEnabled(debuggable);
     }
+
+    // Capacitor leaves the page running behind other apps, so a playing timeline would go on
+    // fetching and decoding. Stop its timers while the app cannot be seen. Not in onPause: the app
+    // is still visible then (split screen, a permission dialog).
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (getBridge() == null) return;
+        getBridge().getWebView().onResume();
+        getBridge().getWebView().resumeTimers();
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        if (getBridge() == null) return;
+        getBridge().getWebView().onPause();
+        getBridge().getWebView().pauseTimers();
+    }
 }

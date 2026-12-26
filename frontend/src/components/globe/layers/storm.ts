@@ -1,3 +1,4 @@
+import { groundHeight } from "@/components/globe/ground-height";
 import {
   flashAlpha,
   flashPeriodS,
@@ -87,7 +88,10 @@ export function createStormLayer(onFlashes?: (flashes: ActiveFlash[]) => void): 
       // No storm map (no volume, or the user asked to see it): strokes around the pin.
       const pod = Math.max(storm.pinPod, STORM_MIN_POD);
       const ground =
-        viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(storm.pin.lon, storm.pin.lat)) ?? 0;
+        groundHeight(
+          viewer.scene.globe,
+          C.Cartographic.fromDegrees(storm.pin.lon, storm.pin.lat),
+        ) ?? 0;
       // Spread them over what the camera sees: about as wide as the distance to the pin.
       const pinPos = C.Cartesian3.fromDegrees(
         storm.pin.lon,
@@ -147,7 +151,8 @@ export function createStormLayer(onFlashes?: (flashes: ActiveFlash[]) => void): 
       // No storm map: strokes follow the view, so spread them again when the camera zooms.
       const { C, viewer } = ctx;
       const g =
-        viewer.scene.globe.getHeight(
+        groundHeight(
+          viewer.scene.globe,
           C.Cartographic.fromDegrees(ctx.storm.pin.lon, ctx.storm.pin.lat),
         ) ?? 0;
       const pinPos = C.Cartesian3.fromDegrees(
@@ -200,5 +205,5 @@ export function createStormLayer(onFlashes?: (flashes: ActiveFlash[]) => void): 
     if (!wasRunning) removeTick = viewer.scene.preRender.addEventListener(tick);
   };
 
-  return { build, update: build, dispose: clear };
+  return { build, update: build, dispose: clear, animates: () => strokes.length > 0 };
 }

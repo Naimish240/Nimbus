@@ -1,3 +1,4 @@
+import { groundHeight } from "@/components/globe/ground-height";
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { Smartphone } from "lucide-react";
 import type { Cesium, CesiumViewer } from "@/components/globe/types";
@@ -6,15 +7,16 @@ import { compass } from "@/lib/conditions";
 import {
   angles,
   blendLook,
+  changeGate,
   direction,
   levelLook,
   lookFromPhone,
-  project,
+  projector,
   rotateLook,
   type Look,
 } from "@/lib/look";
 import type { NightSky } from "@/lib/night-sky";
-import { drawSky, HORIZON_STEPS, type SkyDisc } from "@/lib/sky-drawing";
+import { drawSky, forgetLabels, hills, type Point, type SkyDisc } from "@/lib/sky-drawing";
 
 /** Something to look for in the sky. */
 export interface SkyMark {
@@ -27,6 +29,9 @@ export interface SkyMark {
 /** A little above head height, so that coarse terrain and the ground texture stay out of the way. */
 const EYE_M = 8;
 const FOV = 65;
+/** Terrain levels the hills are read from: samples about 20 m apart near by, 150 m far off. */
+const NEAR_LEVEL = 12;
+const FAR_LEVEL = 9;
 /** Less light than this from the stars, and the sky counts as shut by cloud or fog. */
 const SHUT = 0.3;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -71,6 +76,8 @@ export function StandHereView({
   const boxRef = useRef<HTMLDivElement>(null);
   const facingRef = useRef<HTMLSpanElement>(null);
   const markRefs = useRef(new Map<string, HTMLDivElement>());
+  /** Counts the marks put on the page, so that new ones get placed. */
+  const markRound = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const latest = useRef({ place, marks, chart, sun, moon, onLeave });
   latest.current = { place, marks, chart, sun, moon, onLeave };
@@ -84,115 +91,186 @@ export function StandHereView({
   useEffect(() => {
     let frame = 0;
     let ground = 0;
+    let drawn: number | undefined; // the terrain on screen under the pin, asked now and then
+    let askedAt = 0;
     // The true ground, asked for directly: the terrain on screen starts out as one coarse tile, which
     // can be hundreds of metres off, and does not sharpen around a camera that is stuck inside it.
-    let known: { key: string; provider: unknown; height: number | null } | null = null;
+    let known: {
+      lat: number;
+      lon: number;
+      provider: unknown;
+      height: number | null;
+      failed: boolean;
+    } | null = null;
     const askGround = (C: Cesium, viewer: CesiumViewer, lat: number, lon: number) => {
-      const key = `${lat},${lon}`;
       const provider = viewer.terrainProvider;
-      if (known?.key === key && known.provider === provider) return;
-      const mine = (known = { key, provider, height: null as number | null });
-      const at = [C.Cartographic.fromDegrees(lon, lat)];
+      if (known && known.lat === lat && known.lon === lon && known.provider === provider) return;
+      const mine = (known = {
+        lat,
+        lon,
+        provider,
+        height: null as number | null,
+        failed: false as boolean,
+      });
+      askedAt = 0;
+      drawn = undefined;
+      const at = [C.Cartographic.fromDegrees(lon, lat, NaN)]; // stays NaN if the tile fails
       (provider.availability
         ? C.sampleTerrainMostDetailed(provider, at)
         : C.sampleTerrain(provider, 12, at)
       )
         .then(([p]: { height?: number }[]) => {
           if (Number.isFinite(p?.height)) mine.height = p!.height!;
+          else mine.failed = true;
         })
-        .catch(() => undefined); // offline: the terrain on screen has to do
+        .catch(() => (mine.failed = true)); // offline: the terrain on screen has to do
     };
     let taken: CesiumViewer = null;
     let moonShown = true;
     let starsShown = true;
-    // How high the hills stand all round, a few directions per frame: stars set behind them.
-    const horizon = new Float32Array(HORIZON_STEPS);
-    let turnTo = 0;
-    let horizonAt = "";
-    const lookForHills = (C: Cesium, viewer: CesiumViewer, lat: number, lon: number) => {
-      if (horizonAt !== `${lat},${lon}`) {
-        horizonAt = `${lat},${lon}`;
-        horizon.fill(0);
-      }
-      const cos = Math.cos((lat * Math.PI) / 180);
-      for (let i = 0; i < 2; i++) {
-        turnTo = (turnTo + 1) % HORIZON_STEPS;
-        const az = (turnTo / HORIZON_STEPS) * 2 * Math.PI;
-        let top = 0;
-        for (let d = 300; d < 90_000; d *= 1.7) {
-          const h = viewer.scene.globe.getHeight(
-            C.Cartographic.fromDegrees(
-              lon + (d * Math.sin(az)) / (111_200 * cos),
-              lat + (d * Math.cos(az)) / 111_200,
-            ),
-          );
-          if (h !== undefined) top = Math.max(top, (h - ground - EYE_M - (d * d) / 14_600_000) / d);
-        }
-        horizon[turnTo] = (Math.atan(top) * 180) / Math.PI;
-      }
+    let spot: unknown; // a Cartographic used again for every height asked
+    const heightAt = (lon: number, lat: number): number | undefined => {
+      const C = cesiumRef.current!;
+      spot = C.Cartographic.fromDegrees(lon, lat, 0, spot);
+      return groundHeight(taken!.scene.globe, spot as { longitude: number; latitude: number });
     };
+    const around = hills(async (points: Point[]) => {
+      const C = cesiumRef.current!;
+      const provider = taken!.terrainProvider;
+      const at = points.map((p) => C.Cartographic.fromDegrees(p.lon, p.lat, NaN));
+      // Fills in the heights of the Cartographics it is given.
+      await Promise.all(
+        [true, false].map((near) =>
+          C.sampleTerrain(
+            provider,
+            near ? NEAR_LEVEL : FAR_LEVEL,
+            at.filter((_: unknown, i: number) => points[i]!.near === near),
+          ),
+        ),
+      );
+      return at.map((p: { height: number }) => (Number.isFinite(p.height) ? p.height : undefined));
+    });
+    // Each part is redone only when what it is made of has changed: an idle view costs next to nothing.
+    const cameraStale = changeGate();
+    const skyStale = changeGate();
+    const marksStale = changeGate();
+    const facingStale = changeGate();
+    let w = 0;
+    let h = 0;
+    const sized = new ResizeObserver(() => {
+      w = boxRef.current?.clientWidth ?? 0;
+      h = boxRef.current?.clientHeight ?? 0;
+    });
+    if (boxRef.current) sized.observe(boxRef.current);
+    // Android may throw a canvas away while the app is in the background.
+    let lost = 0;
+    const redraw = () => {
+      forgetLabels();
+      lost++;
+    };
+    const canvas = canvasRef.current;
+    canvas?.addEventListener("contextrestored", redraw);
+    document.addEventListener("visibilitychange", redraw);
+
     const tick = () => {
       frame = requestAnimationFrame(tick);
       const viewer = viewerRef.current;
       const C = cesiumRef.current;
-      const box = boxRef.current;
-      if (!viewer || !C || !box || viewer.isDestroyed?.()) return;
+      if (!viewer || !C || viewer.isDestroyed?.()) return;
+      // Cesium may draw only when asked.
+      const render = () => viewer.scene.requestRender?.();
       if (taken !== viewer) {
         taken = viewer;
         viewer.scene.screenSpaceCameraController.enableInputs = false;
         // It would lift the camera to the orbit's least distance above the ground.
         viewer.scene.screenSpaceCameraController.enableCollisionDetection = false;
+        viewer.camera.cancelFlight?.(); // it would carry the camera off again
         viewer.camera.lookAtTransform(C.Matrix4.IDENTITY);
         // Ours is drawn larger, with its phase; Cesium's would peep out beside it.
         moonShown = viewer.scene.moon?.show ?? true;
         if (viewer.scene.moon) viewer.scene.moon.show = false;
         starsShown = viewer.scene.skyBox?.show ?? true;
+        render();
       }
       if (sensor.current)
         look.current = blendLook(look.current, rotateLook(sensor.current, turn.current), 0.2);
-      const { lat, lon } = latest.current.place;
+      const { place, marks, chart, sun, moon } = latest.current;
+      const { lat, lon } = place;
       askGround(C, viewer, lat, lon);
       // Never inside the terrain on screen either, while its tiles load.
-      const drawn = viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(lon, lat));
-      ground = known?.height == null ? (drawn ?? ground) : Math.max(known.height, drawn ?? -1e4);
-      const at = C.Cartesian3.fromDegrees(lon, lat, ground + EYE_M);
-      const frameOf = C.Transforms.eastNorthUpToFixedFrame(at);
-      const world = (v: readonly number[]) =>
-        C.Matrix4.multiplyByPointAsVector(
-          frameOf,
-          new C.Cartesian3(v[0], v[1], v[2]),
-          new C.Cartesian3(),
-        );
-      viewer.camera.setView({
-        destination: at,
-        orientation: { direction: world(look.current.dir), up: world(look.current.up) },
-      });
-      viewer.camera.frustum.fov = C.Math.toRadians(fov.current);
-
-      const w = box.clientWidth;
-      const h = box.clientHeight;
-      const facing = angles(look.current.dir);
-      if (facingRef.current)
-        facingRef.current.textContent = `${compass(facing.azimuth)} ${Math.round(facing.azimuth) % 360}°`;
-      const { chart, sun, moon } = latest.current;
-      lookForHills(C, viewer, lat, lon);
+      const loading = viewer.scene.globe.tilesLoaded === false;
+      const t = performance.now();
+      if (t - askedAt > (loading || drawn === undefined ? 200 : 1000)) {
+        askedAt = t;
+        drawn = heightAt(lon, lat);
+      }
+      // Both are stretched the way the terrain on screen is.
+      const tall = viewer.scene.verticalExaggeration ?? 1;
+      ground =
+        known?.height == null
+          ? (drawn ?? ground)
+          : Math.max(known.height * tall, drawn ?? -Infinity);
+      const now = look.current;
+      if (cameraStale(now, viewer, lat, lon, ground)) {
+        const at = C.Cartesian3.fromDegrees(lon, lat, ground + EYE_M);
+        const frameOf = C.Transforms.eastNorthUpToFixedFrame(at);
+        const world = (v: readonly number[]) =>
+          C.Matrix4.multiplyByPointAsVector(
+            frameOf,
+            new C.Cartesian3(v[0], v[1], v[2]),
+            new C.Cartesian3(),
+          );
+        viewer.camera.setView({
+          destination: at,
+          orientation: { direction: world(now.dir), up: world(now.up) },
+        });
+        render();
+      }
+      const wide = C.Math.toRadians(fov.current);
+      if (viewer.camera.frustum.fov !== wide) {
+        viewer.camera.frustum.fov = wide;
+        render();
+      }
       // Nor the photographed stars through an overcast, even while the 3D cloud is still loading.
-      if (viewer.scene.skyBox)
-        viewer.scene.skyBox.show = starsShown && !(chart && chart.clear < SHUT);
-      if (canvasRef.current)
-        drawSky(canvasRef.current, w, h, look.current, fov.current, { chart, sun, moon, horizon });
+      const skyBox = viewer.scene.skyBox;
+      const stars = starsShown && !(chart && chart.clear < SHUT);
+      if (skyBox && skyBox.show !== stars) {
+        skyBox.show = stars;
+        render();
+      }
+
+      if (facingStale(now) && facingRef.current) {
+        const facing = angles(now.dir);
+        const text = `${compass(facing.azimuth)} ${Math.round(facing.azimuth) % 360}°`;
+        if (facingRef.current.textContent !== text) facingRef.current.textContent = text;
+      }
+      // Not from a guess at the ground: a wrong one hides the whole sky behind hills.
+      const sure = known?.height != null || (known?.failed === true && drawn !== undefined);
+      const eye = sure ? ground + EYE_M : NaN;
+      const changes = around.step(lat, lon, eye, viewer.terrainProvider, tall);
+      const ratio = window.devicePixelRatio;
+      if (canvas && skyStale(now, fov.current, w, h, ratio, chart, sun, moon, changes, lost))
+        drawSky(canvas, w, h, now, fov.current, {
+          chart,
+          sun,
+          moon,
+          horizon: around.horizon,
+          hills: changes,
+        });
+      if (!marksStale(now, fov.current, w, h, marks, markRound.current)) return;
+      const put = projector(now, fov.current, w, h);
       let left = 0;
       let right = 0;
-      for (const m of latest.current.marks) {
+      for (const m of marks) {
         const el = markRefs.current.get(m.key);
         if (!el) continue;
-        const p = project(direction(m.azimuth, m.elevation), look.current, fov.current, w, h);
+        const p = put(direction(m.azimuth, m.elevation));
         el.dataset["side"] = p.visible ? "in" : p.side;
         const x = p.visible ? p.x : p.side === "left" ? 8 : w - 8;
         // The sun and moon are drawn, so their names go below them.
-        const drawn = m.key === "sun" || m.key === "moon";
+        const below = m.key === "sun" || m.key === "moon";
         const y = p.visible
-          ? p.y + (drawn ? 38 : 0)
+          ? p.y + (below ? 38 : 0)
           : h * 0.38 + 34 * (p.side === "left" ? left++ : right++);
         const shift = p.visible ? "-50%, -50%" : p.side === "left" ? "0, -50%" : "-100%, -50%";
         el.style.transform = `translate(${x}px, ${y}px) translate(${shift})`;
@@ -201,12 +279,16 @@ export function StandHereView({
     frame = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(frame);
+      sized.disconnect();
+      canvas?.removeEventListener("contextrestored", redraw);
+      document.removeEventListener("visibilitychange", redraw);
       if (taken && !taken.isDestroyed?.()) {
         taken.scene.screenSpaceCameraController.enableInputs = true;
         taken.scene.screenSpaceCameraController.enableCollisionDetection = true;
         taken.camera.frustum.fov = Math.PI / 3; // Cesium's own
         if (taken.scene.moon) taken.scene.moon.show = moonShown;
         if (taken.scene.skyBox) taken.scene.skyBox.show = starsShown;
+        taken.scene.requestRender?.();
         latest.current.onLeave();
       }
     };
@@ -318,8 +400,10 @@ export function StandHereView({
         <div
           key={m.key}
           ref={(el) => {
-            if (el) markRefs.current.set(m.key, el);
-            else markRefs.current.delete(m.key);
+            if (el) {
+              markRefs.current.set(m.key, el);
+              markRound.current++;
+            } else markRefs.current.delete(m.key);
           }}
           data-side="in"
           className="group pointer-events-none absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-full border border-white/30 bg-slate-900/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur"

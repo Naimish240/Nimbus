@@ -3,7 +3,15 @@ import { cloudAlpha, cloudLevelCells } from "@/components/globe/layers/clouds";
 import { domainBox } from "@/components/globe/layers/domain";
 import { rainColumns } from "@/components/globe/layers/rain";
 import { nearestIndex, sliceCells } from "@/components/globe/layers/slice";
-import { ARROW_AGL_M, GRID, windAt, windColor, windField } from "@/components/globe/layers/wind";
+import {
+  ARROW_AGL_M,
+  arrowAt,
+  arrowDrift,
+  GRID,
+  windAt,
+  windColor,
+  windField,
+} from "@/components/globe/layers/wind";
 import { columnLonLat, gridOutline, nearestLevel } from "@/components/globe/volume-math";
 import { gfsVolume, syntheticVolume, wrfVolume, zeros3 } from "@/test-fixtures/volumes";
 
@@ -90,6 +98,20 @@ describe("wind arrows", () => {
     const uv = windAt(vol, { x: 0, y: 0 }, ARROW_AGL_M);
     expect(uv?.[0]).toBeCloseTo(10, 3);
     expect(uv?.[1]).toBeCloseTo(0, 3);
+  });
+
+  it("drifts each arrow one length downwind through its place, and starts again", () => {
+    const a = { lon: 10, lat: 0, u: 8, v: 0, speed: 8, ground: 0, seed: 0 };
+    const drift = arrowDrift(a);
+    expect(drift.dLon).toBeCloseTo(0.032, 6);
+    expect(drift.dLat).toBeCloseTo(0, 6);
+    const [tail, , head, lat] = arrowAt(a, drift, 0);
+    expect(head).toBeCloseTo(10 - drift.dLon / 2, 6);
+    expect(head - tail).toBeCloseTo(drift.dLon * 0.6, 6);
+    expect(lat).toBeCloseTo(0, 6);
+    const period = 1 / drift.rate;
+    expect(arrowAt(a, drift, period / 2)[2]).toBeCloseTo(10, 6);
+    expect(arrowAt(a, drift, period * 1.5)[2]).toBeCloseTo(10, 6);
   });
 
   it("does not draw calm air", () => {

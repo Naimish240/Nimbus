@@ -1,5 +1,15 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
@@ -30,8 +40,7 @@ import {
 import { assignRunColors } from "@/lib/run-colors";
 import { fmtDx, fmtSize, framingRange, runName, type WrfDraft } from "@/lib/wrf";
 import { useWrfPlan } from "@/hooks/use-wrf-plan";
-import { WrfPanel, type WrfTab } from "@/components/home/WrfPanel";
-import { ForecastPanel } from "@/components/home/ForecastPanel";
+import type { WrfTab } from "@/components/home/WrfPanel";
 import { StepSlider } from "@/components/home/StepSlider";
 import { solarPosition } from "@/lib/sun";
 import { boxAround, surfaceFromGrid, surfaceFromVolume } from "@/lib/fields";
@@ -40,9 +49,20 @@ import type { SliceAxis } from "@/components/globe/types";
 import { formatClock, formatDay, nearestIndex, stepOffsets } from "@/lib/time";
 import { SkyAlerts, syncAlerts } from "@/lib/sky-alerts";
 import { startAppWalkthrough } from "@/lib/walkthrough";
+import { isLite } from "@/lib/device-tier";
 
-const WeatherGlobe = lazy(() => import("@/components/WeatherGlobe"));
+// Memoised: a camera slider re-renders this whole screen on every step, and the globe need not.
+const WeatherGlobe = lazy(() =>
+  import("@/components/WeatherGlobe").then((m) => ({ default: memo(m.default) })),
+);
 const WeatherMap2D = lazy(() => import("@/components/WeatherMap2D"));
+// Panels that are closed at start, loaded when first opened.
+const WrfPanel = lazy(() =>
+  import("@/components/home/WrfPanel").then((m) => ({ default: m.WrfPanel })),
+);
+const ForecastPanel = lazy(() =>
+  import("@/components/home/ForecastPanel").then((m) => ({ default: m.ForecastPanel })),
+);
 
 export const Route = createFileRoute("/")({
   validateSearch: (
@@ -66,7 +86,10 @@ export const Route = createFileRoute("/")({
 });
 
 const MODEL_KEY = "nimbus_forecast_model";
-const PREFETCH_AHEAD = 2;
+// A low-end phone decodes and holds less: one step ahead, and passed steps are let go sooner.
+const PREFETCH_AHEAD = isLite() ? 1 : 2;
+/** How long an unused 3D volume stays in memory (a WRF step can be tens of megabytes). */
+const VOLUME_GC_MS = (isLite() ? 1 : 10) * 60_000;
 
 function loadModel(): Source {
   try {
@@ -319,11 +342,13 @@ function AtmosphericFinder() {
     (globalModel === "ifs" && timeline.volumeTimes.size === 0);
   const gfsVolumeQ = useQuery({
     ...volumeQuery(globalModel, globalISO, box),
+    gcTime: VOLUME_GC_MS,
     enabled: wantGfsVolume && hasVolumeHour,
   });
   const wantRun = ready && useRun && (view === "3d" || selectedProfile !== null);
   const wrfVolumeQ = useQuery({
     ...wrfVolumeQuery(dataRunId ?? "", targetISO),
+    gcTime: VOLUME_GC_MS,
     enabled: wantRun,
   });
   // A run has up to three levels: d01 (outermost), d02, d03 (the finest).
@@ -331,10 +356,12 @@ function AtmosphericFinder() {
     dataRun?.levels?.some((l) => l.domain === d) ?? (d === "d02" && Boolean(dataRun?.nest));
   const wrfNestQ = useQuery({
     ...wrfVolumeQuery(dataRunId ?? "", targetISO, "d02"),
+    gcTime: VOLUME_GC_MS,
     enabled: wantRun && hasDomain("d02"),
   });
   const wrfNest2Q = useQuery({
     ...wrfVolumeQuery(dataRunId ?? "", targetISO, "d03"),
+    gcTime: VOLUME_GC_MS,
     enabled: wantRun && hasDomain("d03"),
   });
   const gfsVolume = wantGfsVolume && hasVolumeHour ? (gfsVolumeQ.data ?? null) : null;
@@ -415,25 +442,34 @@ function AtmosphericFinder() {
   // Fetch the next steps ahead of the playhead so playback does not stall on every frame.
   useEffect(() => {
     if (!ready) return;
-    for (let k = 1; k <= PREFETCH_AHEAD; k++) {
-      const t = timeline.times[safeIndex + k];
-      if (!t) break;
-      const iso = t.toISOString();
-      if (wantRun && dataRun?.valid_times?.some((v) => Date.parse(v) === t.getTime())) {
-        for (const l of dataRun.levels ?? [{ domain: "d01" }]) {
-          void queryClient.prefetchQuery(
-            wrfVolumeQuery(dataRun.id, iso, l.domain as "d01" | "d02" | "d03"),
-          );
+    const prefetch = () => {
+      for (let k = 1; k <= PREFETCH_AHEAD; k++) {
+        const t = timeline.times[safeIndex + k];
+        if (!t) break;
+        const iso = t.toISOString();
+        if (wantRun && dataRun?.valid_times?.some((v) => Date.parse(v) === t.getTime())) {
+          for (const l of dataRun.levels ?? [{ domain: "d01" }]) {
+            void queryClient.prefetchQuery({
+              ...wrfVolumeQuery(dataRun.id, iso, l.domain as "d01" | "d02" | "d03"),
+              gcTime: VOLUME_GC_MS,
+            });
+          }
+        }
+        if (onWrf) continue;
+        const global =
+          timeline.globalTimes[nearestIndex(timeline.globalTimes, t.getTime())]?.toISOString() ??
+          iso;
+        void queryClient.prefetchQuery(profileQuery(globalModel, activeCoord, global));
+        if (wantGfsVolume && timeline.volumeTimes.has(global)) {
+          void queryClient.prefetchQuery({
+            ...volumeQuery(globalModel, global, box),
+            gcTime: VOLUME_GC_MS,
+          });
         }
       }
-      if (onWrf) continue;
-      const global =
-        timeline.globalTimes[nearestIndex(timeline.globalTimes, t.getTime())]?.toISOString() ?? iso;
-      void queryClient.prefetchQuery(profileQuery(globalModel, activeCoord, global));
-      if (wantGfsVolume && timeline.volumeTimes.has(global)) {
-        void queryClient.prefetchQuery(volumeQuery(globalModel, global, box));
-      }
-    }
+    };
+    const timer = setTimeout(prefetch, 300);
+    return () => clearTimeout(timer);
   }, [
     queryClient,
     ready,
@@ -504,12 +540,30 @@ function AtmosphericFinder() {
     });
   };
 
+  // The controls repaint first and the scene follows: rebuilding the 3D layers is slow on a phone,
+  // and a drag skips the values it has already left behind.
+  const sceneTime = useDeferredValue(currentTime);
+  const sceneProfile = useDeferredValue(profile);
+  const sceneVolumes = useDeferredValue(sceneData);
+  const sceneExaggeration = useDeferredValue(exaggeration);
+  const sceneIntensity = useDeferredValue(heatmapIntensity);
+  const sceneLayers = useDeferredValue(layerToggles);
+  const openSounding = useCallback(
+    () => setSelectedProfile({ lat: location.lat, lon: location.lon }),
+    [location.lat, location.lon],
+  );
+  const onCameraMove = useCallback((alt: number, az: number, t: number) => {
+    setAltitude(alt);
+    setAzimuth(az);
+    setTilt(t);
+  }, []);
+
   // From the ground only the sky counts: no heatmap, arrows or slice, and nothing stretched.
   const sceneToggles = useMemo<LayerToggles>(
     () =>
       stand
         ? {
-            ...layerToggles,
+            ...sceneLayers,
             clouds: true,
             rain: true,
             temp: false,
@@ -517,8 +571,8 @@ function AtmosphericFinder() {
             wind: false,
             slice: false,
           }
-        : layerToggles,
-    [stand, layerToggles],
+        : sceneLayers,
+    [stand, sceneLayers],
   );
   const toggleStand = () => {
     if (stand) return setStand(null);
@@ -580,25 +634,21 @@ function AtmosphericFinder() {
           <WeatherGlobe
             key={globeKey}
             ref={globeRef}
-            currentTime={currentTime}
-            pointWeather={profile}
+            currentTime={sceneTime}
+            pointWeather={sceneProfile}
             layerToggles={sceneToggles}
-            heatmapIntensity={stand ? 0 : heatmapIntensity}
-            exaggeration={stand ? 1 : exaggeration}
+            heatmapIntensity={stand ? 0 : sceneIntensity}
+            exaggeration={stand ? 1 : sceneExaggeration}
             stand={stand}
             sliceAxis={sliceAxis}
             showDomain={onWrf && !stand}
             frame={frame}
             entry={location}
-            data={sceneData}
+            data={sceneVolumes}
             onFeature={setFeature}
             onLocation={setLocation}
-            onOpenSounding={() => setSelectedProfile({ lat: location.lat, lon: location.lon })}
-            onCameraMove={(alt, az, t) => {
-              setAltitude(alt);
-              setAzimuth(az);
-              setTilt(t);
-            }}
+            onOpenSounding={openSounding}
+            onCameraMove={onCameraMove}
           />
         )}
       </Suspense>
@@ -711,40 +761,42 @@ function AtmosphericFinder() {
         />
       )}
 
-      {forecastOpen && (
-        <ForecastPanel
-          point={activeCoord}
-          source={forecastModel}
-          onClose={() => setForecastOpen(false)}
-          onPlace={(p) => {
-            setLocation(p);
-            setSelectedProfile(null);
-            if (view === "3d") setGlobeKey((k) => k + 1);
-          }}
-          onSpot={(s) => {
-            const at = Date.parse(s.time);
-            const sun = solarPosition(s.lat, s.lon, new Date(at));
-            openMoment(s, at, s.type === "rainbow" ? sun.antisolarAzimuth : sun.azimuth);
-          }}
-        />
-      )}
+      <Suspense>
+        {forecastOpen && (
+          <ForecastPanel
+            point={activeCoord}
+            source={forecastModel}
+            onClose={() => setForecastOpen(false)}
+            onPlace={(p) => {
+              setLocation(p);
+              setSelectedProfile(null);
+              if (view === "3d") setGlobeKey((k) => k + 1);
+            }}
+            onSpot={(s) => {
+              const at = Date.parse(s.time);
+              const sun = solarPosition(s.lat, s.lon, new Date(at));
+              openMoment(s, at, s.type === "rainbow" ? sun.antisolarAzimuth : sun.azimuth);
+            }}
+          />
+        )}
 
-      {wrfOpen && (
-        <WrfPanel
-          tab={wrfTab}
-          onTab={setWrfTab}
-          draft={wrfDraft}
-          onDraft={setWrfDraft}
-          plan={wrfPlan}
-          planLoading={wrfPlanLoading}
-          planError={wrfPlanError}
-          pinned={location}
-          view={view}
-          onShowMap={() => setView("2d")}
-          onOpenRun={openRun}
-          onClose={() => setWrfOpen(false)}
-        />
-      )}
+        {wrfOpen && (
+          <WrfPanel
+            tab={wrfTab}
+            onTab={setWrfTab}
+            draft={wrfDraft}
+            onDraft={setWrfDraft}
+            plan={wrfPlan}
+            planLoading={wrfPlanLoading}
+            planError={wrfPlanError}
+            pinned={location}
+            view={view}
+            onShowMap={() => setView("2d")}
+            onOpenRun={openRun}
+            onClose={() => setWrfOpen(false)}
+          />
+        )}
+      </Suspense>
 
       <SettingsModal
         open={settingsOpen}

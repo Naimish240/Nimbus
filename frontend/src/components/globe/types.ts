@@ -96,4 +96,6 @@ export interface GlobeLayer {
   build(ctx: LayerContext): void;
   update(ctx: LayerContext): void;
   dispose(viewer: CesiumViewer): void;
+  /** True while what this layer draws moves by itself, so frames must keep coming. */
+  animates?(): boolean;
 }

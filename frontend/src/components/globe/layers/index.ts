@@ -17,7 +17,12 @@ function unless(skip: () => boolean, layer: GlobeLayer): GlobeLayer {
     if (skip()) layer.dispose(ctx.viewer);
     else layer.build(ctx);
   };
-  return { build: run, update: run, dispose: (v) => layer.dispose(v) };
+  return {
+    build: run,
+    update: run,
+    dispose: (v) => layer.dispose(v),
+    animates: () => layer.animates?.() ?? false,
+  };
 }
 
 /** All layers in draw order. Each owns its own Cesium objects. The volumetric layer ray-marches

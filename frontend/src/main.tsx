@@ -1,8 +1,11 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
+import { markDevice } from "./lib/device-tier";
 import { getRouter } from "./router";
 import "./styles.css";
+
+markDevice();
 
 const router = getRouter();
 

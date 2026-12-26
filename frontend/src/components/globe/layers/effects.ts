@@ -1,3 +1,4 @@
+import { groundHeight } from "@/components/globe/ground-height";
 import type {
   Cesium,
   CesiumEntity,
@@ -155,7 +156,7 @@ export function createLightningLayer(): GlobeLayer {
     }
   };
 
-  return { build, update: build, dispose: removeAll };
+  return { build, update: build, dispose: removeAll, animates: () => entities.length > 0 };
 }
 
 /** Drawn band of the primary bow, degrees from the antisolar point. A real bow spans 40.6°–42.4°;
@@ -266,7 +267,10 @@ export function createRainbowLayer(): GlobeLayer {
     if (!bow) return;
 
     const groundM =
-      viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(ctx.center.lon, ctx.center.lat)) ?? 0;
+      groundHeight(
+        viewer.scene.globe,
+        C.Cartographic.fromDegrees(ctx.center.lon, ctx.center.lat),
+      ) ?? 0;
     const instances = [bowGeometry(C, ctx, PRIMARY, groundM, bow.forecast ? 0.85 : 0.6, false)];
     // A secondary bow only shows beside a bright primary, and needs the sun below about 50°.
     if (bow.forecast) instances.push(bowGeometry(C, ctx, SECONDARY, groundM, 0.3, true));

@@ -1,3 +1,4 @@
+import { groundHeight } from "@/components/globe/ground-height";
 import {
   forwardRef,
   useCallback,
@@ -17,7 +18,16 @@ import { nightSky, seenThrough } from "@/lib/night-sky";
 import { solarPosition } from "@/lib/sun";
 import { GlobeTooltip, type GlobeTooltipHandle } from "@/components/globe/GlobeTooltip";
 import { createLayers } from "@/components/globe/layers";
-import { createViewer, DEFAULT_CAMERA, MAX_ZOOM_M, MIN_ZOOM_M } from "@/components/globe/scene";
+import {
+  createViewer,
+  DEFAULT_CAMERA,
+  MAX_ZOOM_M,
+  maxPhoneScale,
+  MIN_ZOOM_M,
+} from "@/components/globe/scene";
+import { changed, createRenderDriver, type RenderDriver } from "@/components/globe/render-driver";
+import { createGovernor } from "@/components/globe/render-governor";
+import { isLite, isPhone } from "@/lib/device-tier";
 import { tooltipFromProfile, type TooltipData } from "@/components/globe/tooltip-data";
 import {
   defaultLayerToggles,
@@ -119,6 +129,9 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
   const markerRef = useRef<any>(null); // eslint-disable-line @typescript-eslint/no-explicit-any
 
   const [layers] = useState(createLayers);
+  const driverRef = useRef<RenderDriver | null>(null);
+  /** Frames are only drawn on request: call this after changing anything in the scene. */
+  const redraw = useCallback(() => driverRef.current?.invalidate(), []);
 
   // On phones the focal-pin card starts folded to its pin, so it does not cover the sky.
   const [tooltipMinimized, setTooltipMinimized] = useState(
@@ -337,15 +350,16 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     if (!viewer || !C || viewer.isDestroyed?.() || standing.current) return;
     const { lon, lat } = entryRef.current;
     // Aim at the (exaggerated) ground under the pin, not at sea level.
-    const ground = viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(lon, lat)) ?? 0;
+    const ground = groundHeight(viewer.scene.globe, C.Cartographic.fromDegrees(lon, lat)) ?? 0;
     const target = C.Cartesian3.fromDegrees(lon, lat, ground * latest.current.exaggeration);
     const { headingDeg, pitchDeg, range } = cameraState.current;
     viewer.camera.lookAt(
       target,
       new C.HeadingPitchRange(C.Math.toRadians(headingDeg), C.Math.toRadians(pitchDeg), range),
     );
+    redraw();
     latest.current.onCameraMove?.(range, headingDeg, pitchDeg);
-  }, []);
+  }, [redraw]);
 
   /** (Re)build every layer from the latest data. */
   const buildLayers = useCallback(() => {
@@ -374,7 +388,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     };
     for (const layer of layers.all) layer.update(ctx);
     setRoadsVisibleRef.current(Boolean(l.toggles.roads));
-  }, [layers]);
+    redraw();
+  }, [layers, redraw]);
 
   useImperativeHandle(ref, () => ({
     setNavigation: () => {},
@@ -405,7 +420,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
   useEffect(() => {
     const v = viewerRef.current;
     if (v && !v.isDestroyed?.()) v.scene.verticalExaggeration = exaggeration;
-    updateCameraLock();
+    updateCameraLock(); // which also redraws
   }, [exaggeration, updateCameraLock]);
 
   // Rebuild layers when anything they draw changes.
@@ -440,7 +455,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       v.scene.fog.enabled = true;
       v.scene.fog.density = 0.0002;
     }
-  }, [fogDensity]);
+    redraw();
+  }, [fogDensity, redraw]);
 
   // Sync Cesium scene clock so atmosphere, dynamic sky, and sun lighting follow currentTime
   useEffect(() => {
@@ -448,7 +464,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     const C = cesiumRef.current;
     if (!viewer || !C || viewer.isDestroyed?.() || !currentTime) return;
     viewer.clock.currentTime = C.JulianDate.fromDate(currentTime);
-  }, [currentTime]);
+    redraw();
+  }, [currentTime, redraw]);
 
   useEffect(() => {
     if (!frame) return;
@@ -458,7 +475,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
 
   useEffect(() => {
     layers.heatmap.setAlpha(heatmapIntensity);
-  }, [layers, heatmapIntensity]);
+    redraw();
+  }, [layers, heatmapIntensity, redraw]);
 
   // ── Create the Cesium viewer once ─────────────────────────────────────────
   useEffect(() => {
@@ -517,24 +535,50 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
           }
           entryRef.current = { lon: newLon, lat: newLat };
           if (markerRef.current) markerRef.current.position = cart;
+          redraw();
           setTooltipMinimized(false);
           latest.current.onFeature(null);
           latest.current.onLocation({ lon: newLon, lat: newLat });
           updateCameraLock();
         }, C.ScreenSpaceEventType.LEFT_CLICK);
 
+        // Phones trade pixels for smoothness as they go; desktops stay at full resolution.
+        const phone = isPhone();
+        const governor = phone ? createGovernor(viewer.resolutionScale, maxPhoneScale()) : null;
+        driverRef.current = createRenderDriver(viewer, {
+          device: isLite() ? "lite" : phone ? "phone" : "desktop",
+          animating: () => layers.all.some((layer) => layer.animates?.()),
+          onFrameTime: (ms, now) => {
+            const scale = governor?.sample(ms, now);
+            if (scale) viewer.resolutionScale = scale;
+          },
+        });
+
         cesiumReadyRef.current = true;
         buildLayers();
 
-        // Frame loop: project the marker for the tooltip and track the camera.
+        // Frame loop: project the marker for the tooltip and track the camera. It does nothing while
+        // neither the camera nor the pin has moved.
+        const seen: number[] = [];
         const animate = () => {
           if (disposed || viewer.isDestroyed?.()) return;
-          if (markerRef.current) markerRef.current.show = !standing.current;
+          animFrame = requestAnimationFrame(animate);
+          const marker = markerRef.current;
+          if (marker && marker.show === standing.current) {
+            marker.show = !standing.current;
+            redraw();
+          }
           if (standing.current) {
-            animFrame = requestAnimationFrame(animate);
+            seen.length = 0;
             return;
           }
           const here = entryRef.current;
+          const { positionWC: at, directionWC: to } = viewer.camera;
+          const { clientWidth, clientHeight } = viewer.scene.canvas;
+          const view = [at.x, at.y, at.z, to.x, to.y, to.z, clientWidth, clientHeight];
+          view.push(viewer.camera.frustum.fov, here.lon, here.lat);
+          if (!changed(seen, view)) return;
+
           const canvasPos = C.SceneTransforms.worldToWindowCoordinates(
             viewer.scene,
             C.Cartesian3.fromDegrees(here.lon, here.lat, 20),
@@ -547,10 +591,7 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
             (C.Math.toDegrees(viewer.camera.heading) + 360) % 360,
           );
           cameraState.current.pitchDeg = Math.round(C.Math.toDegrees(viewer.camera.pitch));
-          cameraState.current.range = Math.round(
-            C.Cartesian3.distance(target, viewer.camera.positionWC),
-          );
-          animFrame = requestAnimationFrame(animate);
+          cameraState.current.range = Math.round(C.Cartesian3.distance(target, at));
         };
         animFrame = requestAnimationFrame(animate);
       })
@@ -560,13 +601,15 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
       disposed = true;
       cesiumReadyRef.current = false;
       cancelAnimationFrame(animFrame);
+      driverRef.current?.destroy();
+      driverRef.current = null;
       handler?.destroy?.();
       const v = viewerRef.current;
       if (v && !v.isDestroyed?.()) for (const layer of layers.all) layer.dispose(v);
       v?.destroy?.();
       viewerRef.current = null;
     };
-  }, [layers, buildLayers, updateCameraLock]);
+  }, [layers, buildLayers, updateCameraLock, redraw]);
 
   // Sun position follows the timeline.
   useEffect(() => {
@@ -577,7 +620,8 @@ const WeatherGlobe = forwardRef<WeatherGlobeHandle, Props>(function WeatherGlobe
     v.clock.currentTime = C.JulianDate.fromDate(currentTime ?? new Date());
     v.scene.light = new C.SunLight();
     v.scene.globe.enableLighting = true;
-  }, [currentTime]);
+    redraw();
+  }, [currentTime, redraw]);
 
   return (
     <div className="absolute inset-0 select-none">

@@ -1,5 +1,8 @@
+import { groundHeight } from "@/components/globe/ground-height";
 import { field3 } from "@/components/globe/volume-math";
+import { isLite, isPhone } from "@/lib/device-tier";
 import type {
+  Cesium,
   CesiumEntity,
   CesiumViewer,
   GlobeLayer,
@@ -13,8 +16,8 @@ import type { Volume } from "@/lib/volume";
  * ~50 km around the pin, drifting downwind, coloured by speed. They fly ARROW_AGL_M above the
  * ground, under the cloud base, so from the ground they read as the wind around you.
  *
- * The arrows are opaque: an opaque polyline writes depth, so the volumetric clouds (which march
- * up to the scene depth) are drawn in front of an arrow only when the cloud really is in front.
+ * They are solid-coloured polylines in the scene, so the volumetric clouds are composited over
+ * them the same way as before: they were polyline entities with this same material.
  */
 export const GRID = 16;
 export const SPAN_DEG = 0.45;
@@ -149,20 +152,76 @@ export function windField(data: SceneData, center: { lon: number; lat: number })
   return out;
 }
 
+/** How an arrow drifts: its length in degrees east and north, and cycles per second. */
+export function arrowDrift(a: ArrowSpec): { dLon: number; dLat: number; rate: number } {
+  const dir = Math.atan2(a.v, a.u);
+  const len = Math.max(0.025, Math.min(0.06, a.speed * 0.004)); // degrees, as before
+  const cosLat = Math.cos((a.lat * Math.PI) / 180);
+  return {
+    dLon: (Math.cos(dir) / cosLat) * len,
+    dLat: Math.sin(dir) * len,
+    rate: 0.18 + a.speed * 0.025,
+  };
+}
+
+/** Tail and head of an arrow at a time: [lon, lat, lon, lat]. Each cycle it slides one length
+ *  downwind through its place in the field, then starts again. */
+export function arrowAt(
+  a: ArrowSpec,
+  drift: ReturnType<typeof arrowDrift>,
+  timeS: number,
+): [number, number, number, number] {
+  const t = (timeS * drift.rate + a.seed) % 1.0;
+  const lon = a.lon + drift.dLon * (t - 0.5);
+  const lat = a.lat + drift.dLat * (t - 0.5);
+  return [lon - drift.dLon * 0.6, lat - drift.dLat * 0.6, lon, lat];
+}
+
+/** Arrows are moved this often at most; a turning camera draws more frames than the drift needs. */
+function moveIntervalMs(): number {
+  if (isLite()) return 1000 / 20;
+  return isPhone() ? 1000 / 30 : 0;
+}
+
+interface Arrow {
+  spec: ArrowSpec;
+  drift: ReturnType<typeof arrowDrift>;
+  height: number;
+  ends: [CesiumEntity, CesiumEntity];
+  line: CesiumEntity;
+}
+
+/** All arrows as one PolylineCollection, moved in place before a frame is drawn. */
 export function createWindLayer(): GlobeLayer {
-  let entities: CesiumEntity[] = [];
+  let lines: CesiumEntity = null;
+  let arrows: Arrow[] = [];
+  let removeTick: (() => void) | null = null;
+  let movedAt = 0;
   let key = "";
 
   const remove = (viewer: CesiumViewer) => {
-    for (const e of entities) {
+    removeTick?.();
+    removeTick = null;
+    if (lines) {
       try {
-        viewer.entities.remove(e);
+        viewer.scene.primitives.remove(lines);
       } catch {
         /* viewer already torn down */
       }
     }
-    entities = [];
+    lines = null;
+    arrows = [];
     key = "";
+  };
+
+  const move = (C: Cesium, now: number) => {
+    movedAt = now;
+    for (const a of arrows) {
+      const [tailLon, tailLat, headLon, headLat] = arrowAt(a.spec, a.drift, now / 1000);
+      C.Cartesian3.fromDegrees(tailLon, tailLat, a.height, undefined, a.ends[0]);
+      C.Cartesian3.fromDegrees(headLon, headLat, a.height, undefined, a.ends[1]);
+      a.line.positions = a.ends; // assigning is what tells the collection they moved
+    }
   };
 
   const build = (ctx: LayerContext) => {
@@ -181,45 +240,45 @@ export function createWindLayer(): GlobeLayer {
       data.volumeNest?.header.valid_time ?? "",
       data.volumeNest2?.header.valid_time ?? "",
     ].join("|");
-    if (next === key && entities.length) return;
+    if (next === key && arrows.length) return;
     remove(viewer);
     key = next;
 
-    for (const a of windField(data, center)) {
-      const dir = Math.atan2(a.v, a.u);
-      const len = Math.max(0.025, Math.min(0.06, a.speed * 0.004)); // degrees, as before
-      const rate = 0.18 + a.speed * 0.025;
-      const ground = viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(a.lon, a.lat));
-      // Terrain tiles may not be loaded yet: fall back to the model ground under the arrow.
-      const h = ((ground ?? a.ground) + ARROW_AGL_M) * ctx.exaggeration;
-      const cosLat = Math.cos((a.lat * Math.PI) / 180);
-      const dLon = (Math.cos(dir) / cosLat) * len;
-      const dLat = Math.sin(dir) * len;
-      entities.push(
-        viewer.entities.add({
-          polyline: {
-            positions: new C.CallbackProperty(() => {
-              const t = ((performance.now() / 1000) * rate + a.seed) % 1.0;
-              const headLon = a.lon + dLon * (t - 0.5);
-              const headLat = a.lat + dLat * (t - 0.5);
-              return C.Cartesian3.fromDegreesArrayHeights([
-                headLon - dLon * 0.6,
-                headLat - dLat * 0.6,
-                h,
-                headLon,
-                headLat,
-                h,
-              ]);
-            }, false),
-            width: 7.0,
-            material: new C.PolylineArrowMaterialProperty(
-              C.Color.fromCssColorString(windColor(a.speed)),
-            ),
-          },
-        }),
+    const specs = windField(data, center);
+    if (specs.length === 0) return;
+    lines = viewer.scene.primitives.add(new C.PolylineCollection());
+    // One material per colour, and its arrows side by side: one draw call for each.
+    const materials = new Map<string, CesiumEntity>();
+    specs.sort((a, b) => windColor(a.speed).localeCompare(windColor(b.speed)));
+    for (const spec of specs) {
+      const color = windColor(spec.speed);
+      let material = materials.get(color);
+      if (!material) {
+        material = C.Material.fromType("PolylineArrow", {
+          color: C.Color.fromCssColorString(color),
+        });
+        materials.set(color, material);
+      }
+      const ground = groundHeight(
+        viewer.scene.globe,
+        C.Cartographic.fromDegrees(spec.lon, spec.lat),
       );
+      arrows.push({
+        spec,
+        drift: arrowDrift(spec),
+        // Terrain tiles may not be loaded yet: fall back to the model ground under the arrow.
+        height: ((ground ?? spec.ground) + ARROW_AGL_M) * ctx.exaggeration,
+        ends: [new C.Cartesian3(), new C.Cartesian3()],
+        line: lines.add({ width: 7.0, material }),
+      });
     }
+    move(C, performance.now());
+    const interval = moveIntervalMs();
+    removeTick = viewer.scene.preRender.addEventListener(() => {
+      const now = performance.now();
+      if (now - movedAt >= interval - 4) move(C, now);
+    });
   };
 
-  return { build, update: build, dispose: remove };
+  return { build, update: build, dispose: remove, animates: () => arrows.length > 0 };
 }

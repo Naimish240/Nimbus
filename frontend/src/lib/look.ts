@@ -70,19 +70,61 @@ export function blendLook(from: Look, to: Look, share: number): Look {
   return { dir, up: unit([up[0] - k * dir[0], up[1] - k * dir[1], up[2] - k * dir[2]]) };
 }
 
+export interface Spot {
+  x: number;
+  y: number;
+  visible: boolean;
+  /** Which way to turn for it. */
+  side: "left" | "right";
+}
+
+/** `project` for many directions of one view: the camera's part is worked out once, and the answer
+ *  can be written into a spot that is used again. */
+export function projector(l: Look, fov: number, width: number, height: number) {
+  const right = cross(l.dir, l.up);
+  const f = Math.max(width, height) / 2 / Math.tan((fov / 2) * RAD);
+  return (v: Vec3, out: Spot = { x: 0, y: 0, visible: false, side: "right" }): Spot => {
+    const depth = dot(v, l.dir);
+    const across = dot(v, right);
+    const x = width / 2 + (f * across) / Math.max(depth, 1e-6);
+    const y = height / 2 - (f * dot(v, l.up)) / Math.max(depth, 1e-6);
+    out.x = x;
+    out.y = y;
+    out.visible = depth > 0 && x >= 0 && x <= width && y >= 0 && y <= height;
+    out.side = across >= 0 ? "right" : "left";
+    return out;
+  };
+}
+
 /** Pixels from the top left where a direction shows, and whether it is in view. `fov`: degrees across
  *  the longer side, as in Cesium. */
-export function project(v: Vec3, l: Look, fov: number, width: number, height: number) {
-  const right = cross(l.dir, l.up);
-  const depth = dot(v, l.dir);
-  const f = Math.max(width, height) / 2 / Math.tan((fov / 2) * RAD);
-  const x = width / 2 + (f * dot(v, right)) / Math.max(depth, 1e-6);
-  const y = height / 2 - (f * dot(v, l.up)) / Math.max(depth, 1e-6);
-  return {
-    x,
-    y,
-    visible: depth > 0 && x >= 0 && x <= width && y >= 0 && y <= height,
-    /** Which way to turn for it. */
-    side: dot(v, right) >= 0 ? ("right" as const) : ("left" as const),
+export const project = (v: Vec3, l: Look, fov: number, width: number, height: number) =>
+  projector(l, fov, width, height)(v);
+
+/** A turn smaller than this cannot be seen: about a quarter of a pixel. */
+const STILL = 0.02 * RAD;
+
+/**
+ * Says whether something drawn from a look and some values has to be drawn again. It compares with
+ * what it last said yes to, not with the frame before, so that a slow pan adds up and is never lost.
+ */
+export function changeGate() {
+  let seen: unknown[] | null = null;
+  let dir: Vec3 = [0, 0, 0];
+  let up: Vec3 = [0, 0, 0];
+  const moved = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > STILL;
+  return (look: Look, ...values: unknown[]): boolean => {
+    if (
+      seen &&
+      values.length === seen.length &&
+      values.every((v, i) => Object.is(v, seen![i])) &&
+      !moved(look.dir, dir) &&
+      !moved(look.up, up)
+    )
+      return false;
+    seen = values;
+    dir = [...look.dir];
+    up = [...look.up];
+    return true;
   };
 }

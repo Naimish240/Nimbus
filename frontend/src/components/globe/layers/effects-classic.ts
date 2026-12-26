@@ -1,5 +1,6 @@
 // The lightning and rainbow exactly as committed in c49b061, kept so the new renderer can be compared
 // against it (open the app with ?fx=classic). Delete once the owner has approved the new one.
+import { groundHeight } from "@/components/globe/ground-height";
 import type {
   CesiumViewer,
   GlobeLayer,
@@ -33,7 +34,7 @@ export function createClassicLightningLayer(): GlobeLayer {
 
     const center = ctx.center;
     const ground =
-      (viewer.scene.globe.getHeight(C.Cartographic.fromDegrees(center.lon, center.lat)) ?? 0) *
+      (groundHeight(viewer.scene.globe, C.Cartographic.fromDegrees(center.lon, center.lat)) ?? 0) *
       ctx.exaggeration;
     const count = 10;
 
@@ -80,7 +81,7 @@ export function createClassicLightningLayer(): GlobeLayer {
     }
   };
 
-  return { build, update: build, dispose: removeAll };
+  return { build, update: build, dispose: removeAll, animates: () => entities.length > 0 };
 }
 
 export function createClassicRainbowLayer(): GlobeLayer {
@@ -123,7 +124,7 @@ export function createClassicRainbowLayer(): GlobeLayer {
     ];
 
     const centerCarto = C.Cartographic.fromDegrees(center.lon, center.lat);
-    const groundH = (viewer.scene.globe.getHeight(centerCarto) ?? 0) * ctx.exaggeration;
+    const groundH = (groundHeight(viewer.scene.globe, centerCarto) ?? 0) * ctx.exaggeration;
 
     for (const band of BANDS) {
       const positions: number[] = [];
@@ -160,5 +161,5 @@ export function createClassicRainbowLayer(): GlobeLayer {
     }
   };
 
-  return { build, update: build, dispose: removeRainbow };
+  return { build, update: build, dispose: removeRainbow, animates: () => rainbow.length > 0 };
 }

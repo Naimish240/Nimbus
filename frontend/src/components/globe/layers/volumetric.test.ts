@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  dropFade,
   fogAmountFromDensity,
+  hasPrecip,
   marchShader,
   pinWeather,
   precipToIntensity,
@@ -45,6 +47,34 @@ describe("marchShader", () => {
     const shader = marchShader(QUALITY.high);
     expect(shader).toContain("rainLight");
     expect(shader).not.toContain("verticalDeviation");
+  });
+});
+
+describe("the preset for cheap phones", () => {
+  it("is lighter than the phone preset and keeps two lightning lights", () => {
+    expect(QUALITY.lite.steps).toBeLessThan(QUALITY.low.steps);
+    expect(QUALITY.lite.textureScale).toBeLessThan(QUALITY.low.textureScale);
+    const shader = marchShader(QUALITY.lite);
+    expect(shader).toContain("#define N_LIGHTS 2");
+    expect(shader).toContain("uniform vec4 u_light1;");
+    expect(shader).toContain("rainbowResponse");
+    expect(shader).toContain("lightningIllumination");
+  });
+});
+
+describe("what moves in the volume", () => {
+  it("finds rain only where there is enough to see", () => {
+    const n = 2 * 2 * 2;
+    const dry = syntheticVolume(2, 2, [0, 500], { rain: new Float32Array(n) });
+    const wet = syntheticVolume(2, 2, [0, 500], { rain: new Float32Array(n).fill(0.5) });
+    expect(hasPrecip(dry)).toBe(false);
+    expect(hasPrecip(wet)).toBe(true);
+  });
+
+  it("fades the close-up drops as the camera climbs", () => {
+    expect(dropFade(1000, 0)).toBe(1);
+    expect(dropFade(2200, 200)).toBeCloseTo(0.5);
+    expect(dropFade(6000, 0)).toBe(0);
   });
 });
 

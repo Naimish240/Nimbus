@@ -1,3 +1,4 @@
+import { groundHeight } from "@/components/globe/ground-height";
 import { K_CLOUD, K_FRACTION, K_PRECIP } from "@/components/globe/sightline";
 import type { CesiumViewer, GlobeLayer, LayerContext } from "@/components/globe/types";
 import {
@@ -9,6 +10,8 @@ import {
   type GridMapping,
   type VolumeAtlas,
 } from "@/components/globe/volume-texture";
+import { field3 } from "@/components/globe/volume-math";
+import { isLite } from "@/lib/device-tier";
 import type { Volume } from "@/lib/volume";
 import {
   NOISE_ATLAS,
@@ -48,7 +51,7 @@ import { flashAlpha, type Stroke } from "@/lib/storm";
  *    is added. The storm layer tells the volumetric layer which strokes are flashing. */
 
 export interface VolumeQuality {
-  name: "high" | "low";
+  name: "high" | "low" | "lite";
   steps: number;
   lightSteps: number;
   textureScale: number;
@@ -79,11 +82,22 @@ export const QUALITY: Record<VolumeQuality["name"], VolumeQuality> = {
     shafts: false,
     fineDetail: false,
   },
+  // Cheap phones: fewer steps (the jitter and the upsampling hide them) over fewer pixels.
+  lite: {
+    name: "lite",
+    steps: 40,
+    lightSteps: 3,
+    textureScale: 0.3,
+    maxColumns: 2500,
+    shafts: false,
+    fineDetail: false,
+  },
 };
 
 /** Phones and small or low-memory devices get the cheap preset. */
 export function detectQuality(): VolumeQuality {
   if (typeof window === "undefined") return QUALITY.high;
+  if (isLite()) return QUALITY.lite;
   const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
   const small = Math.min(window.screen?.width ?? 1e4, window.screen?.height ?? 1e4) < 700;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
@@ -97,7 +111,7 @@ export const MAX_LIGHTNING_LIGHTS = 4;
 const MAX_LIGHTNING_LIGHTS_LOW = 2;
 
 function lightCount(q: VolumeQuality): number {
-  return q.name === "low" ? MAX_LIGHTNING_LIGHTS_LOW : MAX_LIGHTNING_LIGHTS;
+  return q.name === "high" ? MAX_LIGHTNING_LIGHTS : MAX_LIGHTNING_LIGHTS_LOW;
 }
 /** How far the march reaches. Beyond it, the horizon haze takes over. */
 const MAX_DISTANCE_M = 160_000;
@@ -1021,7 +1035,7 @@ export function hazeFromHumidity(rh: number): number {
 export function groundFix(C: any, viewer: any, v: Volume | null): number | null {
   const carto = viewer.camera.positionCartographic;
   if (!carto || !v) return null;
-  const real = viewer.scene.globe?.getHeight?.(carto);
+  const real = groundHeight(viewer.scene.globe, carto);
   if (real === undefined || !Number.isFinite(real)) return null;
   const model = modelGround(v, C.Math.toDegrees(carto.longitude), C.Math.toDegrees(carto.latitude));
   return model === null ? null : real - model;
@@ -1038,6 +1052,23 @@ function modelGround(v: Volume, lon: number, lat: number): number | null {
   const ground = inside ? (pinWeather(v, lon, lat)?.terrain ?? null) : null;
   lastGround.set(v, { key, ground });
   return ground;
+}
+
+/** Least rain or snow (g/kg) whose falling streaks can be seen. */
+const VISIBLE_PRECIP = 0.02;
+const rainy = new WeakMap<Volume, boolean>();
+export function hasPrecip(v: Volume): boolean {
+  let found = rainy.get(v);
+  if (found === undefined) {
+    found = ["rain", "snow"].some((n) => field3(v, n)?.some((q) => q >= VISIBLE_PRECIP));
+    rainy.set(v, found);
+  }
+  return found;
+}
+
+/** Close-up drops fade out as the camera climbs: all within 1.5 km of the ground, none past 2.5. */
+export function dropFade(cameraHeightM: number, groundM: number): number {
+  return Math.max(0, Math.min(1, (2500 - (cameraHeightM - groundM)) / 1000));
 }
 
 /** Depth of the ground fog layer (m): a shallow bank with a soft top, like radiation fog. */
@@ -1158,6 +1189,8 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     windEast: 0,
     /** Ground height at the pin (m), to fade close-up precipitation as the camera climbs. */
     pinGround: 0,
+    /** Some volume drawn has rain or snow in it. */
+    rainy: false,
   };
   // Cesium's own sky, ground haze and fog, saved while our atmosphere replaces them.
   let savedScene: { sky: boolean; groundAtmosphere: boolean; fogScale: number | undefined } | null =
@@ -1301,6 +1334,7 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     // Cloud noise: generated once in the background; clouds use value noise until it is ready.
     void cloudNoiseAtlasAsync().then((bytes) => {
       if (noiseTexture || viewer.isDestroyed?.()) return;
+      viewer.scene.requestRender(); // draw the clouds again, with their shapes
       noiseTexture = new C.Texture({
         context: viewer.scene.context,
         width: NOISE_ATLAS,
@@ -1334,6 +1368,27 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
       s.z = fl.worldPos[2];
       s.w = fl.intensity;
       return s;
+    };
+
+    // The uniform is asked for every frame; the terrain lookups behind it only when the camera has
+    // moved, or now and then for tiles that have arrived since.
+    const fix = { x: NaN, y: 0, z: 0, at: 0, value: 0 };
+    const cachedGroundFix = () => {
+      const p = viewer.camera.positionWC;
+      const now = performance.now();
+      if (p.x !== fix.x || p.y !== fix.y || p.z !== fix.z || now - fix.at > 300) {
+        fix.x = p.x;
+        fix.y = p.y;
+        fix.z = p.z;
+        fix.at = now;
+        // Against the finest volume there: the march uses that one's ground.
+        fix.value =
+          groundFix(C, viewer, ctx.data.volumeNest2 ?? null) ??
+          groundFix(C, viewer, ctx.data.volumeNest ?? null) ??
+          groundFix(C, viewer, v) ??
+          0;
+      }
+      return fix.value;
     };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Cesium Texture
@@ -1388,12 +1443,7 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
         ),
       u_rainbow: () => (_showRainbow ? 1 : 0),
       u_fog: () => new C.Cartesian2(state.fogAmount, FOG_DEPTH_M),
-      // Against the finest volume there: the march uses that one's ground.
-      u_groundFix: () =>
-        groundFix(C, viewer, ctx.data.volumeNest2 ?? null) ??
-        groundFix(C, viewer, ctx.data.volumeNest ?? null) ??
-        groundFix(C, viewer, v) ??
-        0,
+      u_groundFix: cachedGroundFix,
       u_air: () => {
         const cam = viewer.camera;
         const ground =
@@ -1425,14 +1475,7 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
           new C.Cartesian4(
             // Close-up drops only while the camera is within ~1.5 km of the ground.
             state.precipIntensity *
-              Math.max(
-                0,
-                Math.min(
-                  1,
-                  (2500 - ((viewer.camera.positionCartographic?.height ?? 0) - state.pinGround)) /
-                    1000,
-                ),
-              ),
+              dropFade(viewer.camera.positionCartographic?.height ?? 0, state.pinGround),
             state.isSnow ? 1 : 0,
             ((typeof performance !== "undefined" ? performance.now() : 0) - t0) / 1000,
             state.windEast,
@@ -1468,6 +1511,7 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     state.haze = hazeFromHumidity(pin?.rh2 ?? 50);
     state.windEast = pin?.u10 ?? 0;
     state.pinGround = pin?.terrain ?? 0;
+    state.rainy = [v, data.volumeNest, data.volumeNest2].some((x) => x && hasPrecip(x));
     state.fogAmount = fogAmountFromDensity(ctx.fogDensity);
     // The optical bow is the rainbow; ?fx=arch swaps in the S10 arch for comparison.
     _showRainbow = Boolean(ctx.rainbow) && !archRequested();
@@ -1497,10 +1541,25 @@ export function createVolumetricLayer(quality: VolumeQuality = detectQuality()):
     active = true;
   };
 
+  let camera: CesiumViewer = null;
   return {
-    build,
-    update: build,
+    build(ctx) {
+      camera = ctx.viewer.camera;
+      build(ctx);
+    },
+    update(ctx) {
+      camera = ctx.viewer.camera;
+      build(ctx);
+    },
     dispose: remove,
+    // What moves in the march and the composite: falling rain and snow, and heat shimmer. Clouds,
+    // fog and the rainbow stand still.
+    animates: () =>
+      Boolean(stage?.enabled) &&
+      ((state.precip > 0 && (state.rainy || state.precip > 1)) ||
+        (state.precipIntensity > 0.01 &&
+          dropFade(camera?.positionCartographic?.height ?? 0, state.pinGround) > 0) ||
+        state.temperature > 34),
     get active() {
       return active;
     },
