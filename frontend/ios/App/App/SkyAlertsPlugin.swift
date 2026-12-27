@@ -71,7 +71,7 @@ enum SkyAlerts {
             // UserDefaults cannot store null.
             var item = item.filter { !($0.value is NSNull) }
             let place = (item["place"] as? NSNumber)?.intValue ?? -1
-            if names.indices.contains(place), let title = item["title"] as? String {
+            if names.count > 1, names.indices.contains(place), let title = item["title"] as? String {
                 item["title"] = "\(title) · \(names[place])"
             }
             return item

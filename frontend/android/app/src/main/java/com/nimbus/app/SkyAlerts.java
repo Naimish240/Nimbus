@@ -69,7 +69,7 @@ public final class SkyAlerts {
             // Another place or other choices: the old plan is void even if the fetch fails.
             cancelAlarms(c);
             prefs(c).edit().putString("url", url).putString("names", names).remove("plan").remove("fetched").remove("covered")
-                .remove("events").remove("sunsets").apply();
+                .remove("events").remove("sunsets").remove("forecast").apply();
             HorizonWidget.update(c);
         }
     }
@@ -88,6 +88,34 @@ public final class SkyAlerts {
             prefs(c).edit().putString("error", String.valueOf(e.getMessage())).apply();
             throw e;
         }
+        forecast(c, url);
+    }
+
+    /** Tomorrow's weather at each place, for the widget. What cannot be fetched stays as it was. */
+    private static void forecast(Context c, String url) {
+        List<double[]> places = HorizonForecast.places(url);
+        JSONArray days = new JSONArray();
+        try {
+            JSONArray old = new JSONArray(prefs(c).getString("forecast", "[]"));
+            for (int i = 0; i < places.size(); i++) {
+                double[] p = places.get(i);
+                Object got = old.opt(i);
+                try {
+                    if (p != null) got = HorizonForecast.days(new JSONObject(get(url.substring(0, url.indexOf("/alerts/"))
+                        + "/forecasts/point?lat=" + p[0] + "&lon=" + p[1])), p[0], p[1]);
+                } catch (IOException | JSONException e) {
+                    // The alerts are in; this place's card waits for the next fetch.
+                }
+                days.put(got == null ? new JSONArray() : got);
+            }
+        } catch (JSONException e) {
+            return;
+        }
+        synchronized (SkyAlerts.class) {
+            if (places.isEmpty() || !url.equals(prefs(c).getString("url", null))) return;
+            prefs(c).edit().putString("forecast", days.toString()).apply();
+        }
+        HorizonWidget.update(c);
     }
 
     static synchronized void apply(Context c, JSONObject plan) throws JSONException {
@@ -97,7 +125,8 @@ public final class SkyAlerts {
         for (int i = 0; i < next.length(); i++) {
             JSONObject n = next.getJSONObject(i);
             String name = names.optString(n.optInt("place", -1), "");
-            if (!name.isEmpty()) n.put("title", n.getString("title") + " \u00b7 " + name);
+            // With a single place there is no question which one is meant.
+            if (names.length() > 1 && !name.isEmpty()) n.put("title", n.getString("title") + " \u00b7 " + name);
         }
         SharedPreferences.Editor edit = prefs(c).edit();
         // While today's run is not in yet, what is scheduled stays.
@@ -206,6 +235,8 @@ public final class SkyAlerts {
             .put("fetchedMs", p.getLong("fetched", 0))
             .put("nextFetchMs", p.getLong("next", 0))
             .put("covered", p.getBoolean("covered", false))
+            .put("names", new JSONArray(p.getString("names", "[]")))
+            .put("forecast", p.contains("forecast"))
             .put("error", p.contains("error") ? p.getString("error", null) : JSONObject.NULL)
             .put("notifications", coming);
     }

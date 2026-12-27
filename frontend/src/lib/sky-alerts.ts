@@ -47,12 +47,22 @@ export interface PlannedAlert {
   look_deg?: number | null;
 }
 
+/** A tap on the widget's card with the weather of a place. */
+export interface OpenedForecast {
+  type: "forecast";
+  lat: number;
+  lon: number;
+}
+
 export interface AlertStatus {
   url: string | null;
   fetchedMs: number;
   nextFetchMs: number;
   covered: boolean;
   error: string | null;
+  /** Android only: the names it has, and whether it has the weather for the widget. */
+  names?: string[];
+  forecast?: boolean;
   notifications: PlannedAlert[];
 }
 
@@ -66,7 +76,7 @@ interface SkyAlertsPlugin {
   requestPermissions(): Promise<Permission>;
   addListener(
     event: "alertOpened",
-    listener: (alert: PlannedAlert) => void,
+    listener: (alert: PlannedAlert | OpenedForecast) => void,
   ): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -121,10 +131,9 @@ export function alertsUrl(s: AlertSettings, places: SavedPlace[], base: string):
   return `${base}/alerts/notifications?places=${at}&types=${s.types.join(",")}${s.quiet ? `&quiet=${s.quiet.join("-")}` : ""}`;
 }
 
-/** The names the phone adds to the titles, in the order of the request; none for a single place. */
+/** The names the phone shows, in the order of the request. They never leave it. */
 export function alertNames(places: SavedPlace[]): string[] {
-  const on = places.filter((p) => p.alerts);
-  return on.length > 1 ? on.map((p) => p.name) : [];
+  return places.filter((p) => p.alerts).map((p) => p.name);
 }
 
 const request = (s: AlertSettings) => ({
@@ -165,7 +174,11 @@ export const BLOCKED =
 export async function syncAlerts(): Promise<void> {
   const next = request(loadAlertSettings());
   const status = await SkyAlerts.status();
-  if (status.url !== next.url) await SkyAlerts.configure(next);
-  else if (next.url && Date.now() - status.fetchedMs > REFRESH_ON_OPEN_MS)
+  const renamed = status.names && status.names.join("\n") !== next.names.join("\n");
+  if (status.url !== next.url || (next.url && renamed)) await SkyAlerts.configure(next);
+  else if (
+    next.url &&
+    (status.forecast === false || Date.now() - status.fetchedMs > REFRESH_ON_OPEN_MS)
+  )
     await SkyAlerts.refresh();
 }

@@ -5,7 +5,7 @@
     <string name="package_name">com.nimbus.app</string>
     <string name="custom_url_scheme">com.nimbus.app</string>
     <string name="horizon_name">Horizon</string>
-    <string name="horizon_description">The next rainbow, storm, vivid sky, fog or starry night at your places</string>
-    <string name="horizon_previous">Previous event</string>
-    <string name="horizon_next">Next event</string>
+    <string name="horizon_description">Tomorrow\'s weather at your places, and the next rainbow, storm, vivid sky, fog or starry night</string>
+    <string name="horizon_previous">Previous card</string>
+    <string name="horizon_next">Next card</string>
 </resources>

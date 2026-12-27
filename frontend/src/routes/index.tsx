@@ -302,6 +302,14 @@ function AtmosphericFinder() {
     if (!Capacitor.isPluginAvailable("SkyAlerts")) return;
     syncAlerts().catch(() => undefined);
     const listener = SkyAlerts.addListener("alertOpened", (a) => {
+      if (a.type === "forecast") {
+        setSettingsOpen(false);
+        setWrfOpen(false);
+        setSelectedProfile(null);
+        setLocation({ lat: a.lat, lon: a.lon });
+        setForecastOpen(true);
+        return;
+      }
       openMoment(a, a.time_ms, a.type === "lightning" ? null : (a.look_deg ?? 0));
     });
     return () => void listener.then((l) => l.remove());

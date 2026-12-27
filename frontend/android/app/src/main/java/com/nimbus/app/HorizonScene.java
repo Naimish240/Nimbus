@@ -15,7 +15,7 @@ import org.json.JSONObject;
 
 /**
  * One card of the horizon widget: the sky as seen from the place, facing the way to look. Drawn in units
- * of 1/156 of the height, so a wider widget shows a wider view.
+ * of 1/156 of the height, so a wider widget shows a wider view. A tall one shows more sky and ground.
  */
 final class HorizonScene {
 
@@ -24,26 +24,48 @@ final class HorizonScene {
     private static final String[] COMPASS = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
     private static final int[] BOW = { 0xFFE24B4A, 0xFFEF9F27, 0xFFFAC775, 0xFF97C459, 0xFF85B7EB, 0xFF7F77DD };
 
+    private final Bitmap out;
+    private final float scale, above;
     private final Canvas canvas;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float w, mid;
     private boolean paleGround;
     private JSONObject shown;
 
-    private HorizonScene(Canvas canvas, float w) {
-        this.canvas = canvas;
-        this.w = w;
-        this.mid = w / 2;
+    private HorizonScene(Bitmap out, boolean round) {
+        this.out = out;
+        scale = Math.min(out.getHeight() / UNITS, out.getWidth() / (0.9f * UNITS));
+        above = (out.getHeight() / scale - UNITS) / 2;
+        w = out.getWidth() / scale;
+        mid = w / 2;
+        canvas = new Canvas(out);
+        canvas.scale(scale, scale);
+        if (round) {
+            Path card = new Path();
+            card.addRoundRect(new RectF(0, 0, w, UNITS + 2 * above), 18, 18, Path.Direction.CW);
+            canvas.clipPath(card);
+        }
+        canvas.translate(0, above);
     }
 
-    /** The card of an event, {@code index} of {@code count}. */
+    /** Carries the top of the sky and the foot of the ground on to the edges of a tall card. */
+    private void extend() {
+        if (above * scale < 1) return;
+        int x = out.getWidth() / 2;
+        int sky = out.getPixel(x, Math.round((above + 1) * scale)), ground = out.getPixel(x, Math.round((above + UNITS - 1) * scale));
+        band(-above, 0.5f, sky);
+        band(UNITS - 0.5f, UNITS + above, ground);
+    }
+
+    /** The card of an event, {@code index} of {@code count}. In a stack it is square: a round corner would show the next one. */
     static Bitmap event(Context c, JSONObject e, int index, int count, int width, int height) {
         Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        HorizonScene s = start(out);
+        HorizonScene s = new HorizonScene(out, count == 1);
         s.sky(e);
+        s.extend();
         s.heading(when(c, e), e.optString("label"));
         s.shown = e;
-        s.ground(facing(e), e.optString("name"));
+        s.ground(forecast(e) ? HorizonForecast.numbers(e) : facing(e), e.optString("name"));
         s.dots(index, count);
         return out;
     }
@@ -51,31 +73,27 @@ final class HorizonScene {
     /** The card for when nothing is coming up. */
     static Bitmap quiet(String title, String text, String foot, int width, int height) {
         Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        HorizonScene s = start(out);
+        HorizonScene s = new HorizonScene(out, true);
         s.fill(0xFF0C447C);
         s.disc(s.mid + 38, 74, 11, 0xFFFAC775);
         s.streak(s.mid - 54, s.mid - 20, 80, 0xFFB5D4F4);
         s.streak(s.mid - 42, s.mid - 2, 88, 0xFFB5D4F4);
         s.hills();
+        s.extend();
         s.heading(title, text);
         s.text(foot, s.mid, 130, 12, PALE, false, Paint.Align.CENTER);
         return out;
     }
 
-    private static HorizonScene start(Bitmap out) {
-        Canvas canvas = new Canvas(out);
-        float scale = out.getHeight() / UNITS, w = out.getWidth() / scale;
-        canvas.scale(scale, scale);
-        Path card = new Path();
-        card.addRoundRect(new RectF(0, 0, w, UNITS), 18, 18, Path.Direction.CW);
-        canvas.clipPath(card);
-        return new HorizonScene(canvas, w);
-    }
-
     // ---------------------------------------------------------------- words
+
+    private static boolean forecast(JSONObject e) {
+        return HorizonForecast.TYPE.equals(e.optString("type"));
+    }
 
     /** "5:27 PM", "6 \u2013 8 PM", with the weekday when it is not today. */
     static String when(Context c, JSONObject e) {
+        if (forecast(e)) return e.optString("when");
         long start = e.optLong("start_ms"), end = e.optLong("end_ms"), now = System.currentTimeMillis();
         String type = e.optString("type");
         long from = type.equals("lightning") || type.equals("stars") ? start : e.optLong("time_ms");
@@ -125,7 +143,11 @@ final class HorizonScene {
 
     /** What a screen reader says. */
     static String describe(Context c, JSONObject e) {
-        String name = e.optString("name"), facing = facing(e);
+        String name = e.optString("name");
+        if (forecast(e)) {
+            return (name.isEmpty() ? "" : name + ". ") + when(c, e) + ": " + e.optString("label") + ", " + HorizonForecast.numbers(e);
+        }
+        String facing = facing(e);
         if (looks(e)) facing = "Look " + COMPASS[eighth(e.optInt("look_deg"))];
         return e.optString("label") + ", " + when(c, e) + (name.isEmpty() ? "" : ", " + name) + ". " + facing;
     }
@@ -138,6 +160,9 @@ final class HorizonScene {
 
     private void sky(JSONObject e) {
         switch (e.optString("type")) {
+            case HorizonForecast.TYPE:
+                weather(e.optString("kind"));
+                break;
             case "rainbow":
                 fill(0xFF0C447C);
                 band(78, HORIZON + 2, 0xFF185FA5);
@@ -193,6 +218,80 @@ final class HorizonScene {
                 streak(mid + 26, mid + 62, 72, cloud);
                 hills();
         }
+    }
+
+    /** A day's weather, in the same landscape. */
+    private void weather(String kind) {
+        switch (kind) {
+            case "clear":
+            case "mostly-clear":
+            case "partly-cloudy":
+                fill(0xFF185FA5);
+                band(84, HORIZON + 2, 0xFF378ADD);
+                disc(mid, 74, 19, 0xFF4F93D6);
+                disc(mid, 74, 14, 0xFFFAC775);
+                if (kind.equals("mostly-clear")) {
+                    streak(mid - 58, mid - 26, 70, 0xFFE6F1FB);
+                    streak(mid + 24, mid + 60, 82, 0xFFE6F1FB);
+                } else if (kind.equals("partly-cloudy")) {
+                    cloud(mid + 14, 84, 0.8f, 0xFFF1F4FB);
+                }
+                hills();
+                break;
+            case "mostly-cloudy":
+            case "overcast":
+                fill(0xFF35597F);
+                band(84, HORIZON + 2, 0xFF5F86AD);
+                if (kind.equals("mostly-cloudy")) disc(mid + 30, 64, 12, 0xFFFAC775);
+                cloud(mid - 28, 78, 0.8f, 0xFFB4C4D6);
+                cloud(mid + 18, 86, 1, 0xFFDCE4EE);
+                hills();
+                break;
+            case "fog":
+            case "haze":
+                boolean fog = kind.equals("fog");
+                fill(fog ? 0xFF5F86AD : 0xFF8A6A45);
+                disc(mid, 72, 13, fog ? 0xFFD9E4EF : 0xFFF5D9A6);
+                hills();
+                for (int i = 0; i < 3; i++) {
+                    float x = mid + (i % 2 == 0 ? -10 : 10);
+                    streak(x - 44, x + 44, 78 + 9 * i, fog ? 0xFFDCE4EE : 0xFFE3C79B);
+                }
+                break;
+            case "thunder":
+                fill(0xFF26215C);
+                canvas.save();
+                canvas.translate(0, 5);
+                storm();
+                canvas.restore();
+                hills();
+                break;
+            default: // drizzle, rain, heavy-rain, snow
+                boolean snow = kind.equals("snow");
+                fill(snow ? 0xFF4A6C92 : 0xFF23405F);
+                int drops = kind.equals("drizzle") ? 5 : kind.equals("heavy-rain") ? 11 : 8;
+                for (int i = 0; i < drops; i++) {
+                    float x = mid + (i - (drops - 1) / 2f) * 74 / drops, y = 86 + i * 5 % 9;
+                    if (snow) {
+                        disc(x, y + 3, 1.8f, 0xFFFFFFFF);
+                    } else {
+                        paint.setColor(0xFF85B7EB);
+                        paint.setStrokeWidth(2);
+                        canvas.drawLine(x + 2, y - 4, x - 2, y + 9, paint);
+                    }
+                }
+                cloud(mid, 82, 1.1f, snow ? 0xFFDCE4EE : 0xFF9AAABD);
+                hills();
+        }
+    }
+
+    /** About 60 wide and 26 high at size 1, standing on {@code base}. */
+    private void cloud(float x, float base, float size, int colour) {
+        disc(x - 16 * size, base - 9 * size, 9 * size, colour);
+        disc(x - 2 * size, base - 15 * size, 13 * size, colour);
+        disc(x + 15 * size, base - 10 * size, 10 * size, colour);
+        paint.setColor(colour);
+        canvas.drawRoundRect(new RectF(x - 28 * size, base - 13 * size, x + 28 * size, base), 6.5f * size, 6.5f * size, paint);
     }
 
     private void storm() {
@@ -309,8 +408,8 @@ final class HorizonScene {
     }
 
     private void heading(String time, String label) {
-        text(time, 14, 27, 18, PALE, true, Paint.Align.LEFT);
-        text(label, 14, 43, 12, PALE, false, Paint.Align.LEFT);
+        text(time, mid, 30, 18, PALE, true, Paint.Align.CENTER);
+        text(label, mid, 45, 12, PALE, false, Paint.Align.CENTER);
     }
 
     private void ground(String line, String name) {
@@ -319,7 +418,7 @@ final class HorizonScene {
         boolean named = !name.isEmpty();
         float y = named ? 122 : 129;
         if (line != null) {
-            text(line, mid, y, 12, strong, true, Paint.Align.CENTER);
+            text(line, mid, y, forecast(shown) ? 14 : 12, strong, true, Paint.Align.CENTER);
         } else {
             int to = eighth(shown.optInt("look_deg"));
             text(COMPASS[to], mid, y, 13, strong, true, Paint.Align.CENTER);
@@ -331,14 +430,14 @@ final class HorizonScene {
 
     private void dots(int index, int count) {
         if (count < 2) return;
-        // The menu's dots: a long one for the current page.
-        float x = mid - (4 * (count - 1) + 4 * count + 8) / 2f;
+        // Down the right side, as the cards move: a long one for the current card.
+        float step = Math.min(8, 88f / count), thick = Math.min(4, step * 0.6f), y = 78 - (step * count + step) / 2;
         for (int i = 0; i < count; i++) {
-            float wide = i == index ? 12 : 4;
-            paint.setColor(paleGround ? 0xFF2C2C2C : PALE);
-            paint.setAlpha(i == index ? 255 : 110);
-            canvas.drawRoundRect(new RectF(x, 144, x + wide, 148), 2, 2, paint);
-            x += wide + 4;
+            float high = i == index ? step + thick : thick;
+            paint.setColor(PALE);
+            paint.setAlpha(i == index ? 255 : 130);
+            canvas.drawRoundRect(new RectF(w - 9, y, w - 9 + thick, y + high), thick / 2, thick / 2, paint);
+            y += i == index ? 2 * step : step;
         }
         paint.setAlpha(255);
     }

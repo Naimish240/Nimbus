@@ -31,7 +31,7 @@ public class HorizonCards extends RemoteViewsService {
 
         @Override public void onCreate() {}
         @Override public void onDestroy() {}
-        @Override public void onDataSetChanged() { events = HorizonWidget.coming(c); }
+        @Override public void onDataSetChanged() { events = HorizonWidget.cards(c); }
         @Override public int getCount() { return events.size(); }
         @Override public RemoteViews getViewAt(int i) { return i < events.size() ? HorizonWidget.card(c, events, i, size) : null; }
         @Override public RemoteViews getLoadingView() { return null; }

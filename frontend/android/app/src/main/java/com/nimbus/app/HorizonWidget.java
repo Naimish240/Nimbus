@@ -22,9 +22,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * The horizon widget: a card for each sky event coming up at the saved places, from what SkyAlerts last
- * fetched. Cards are swiped up and down (launchers keep sideways swipes for themselves) or turned with
- * the arrows. A tap opens the event in the app.
+ * The horizon widget: tomorrow's weather at each saved place, then a card for each sky event coming up
+ * there, from what SkyAlerts last fetched. The cards are a stack: swiped up and down, turned with the
+ * arrows, and by the home screen itself now and then if it does that. A tap opens the place or the event in the app.
  */
 public class HorizonWidget extends AppWidgetProvider {
 
@@ -69,7 +69,7 @@ public class HorizonWidget extends AppWidgetProvider {
 
     /** What is over leaves the widget. Does not wake the phone: nobody is looking then. */
     private static void updateWhenNextEnds(Context c) {
-        long next = Long.MAX_VALUE;
+        long next = HorizonForecast.cards(c).isEmpty() ? Long.MAX_VALUE : HorizonForecast.midnight();
         for (JSONObject e : coming(c)) next = Math.min(next, e.optLong("end_ms"));
         AlarmManager alarms = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         PendingIntent again = PendingIntent.getBroadcast(c, 0, new Intent(c, SkyAlertReceiver.class)
@@ -91,9 +91,16 @@ public class HorizonWidget extends AppWidgetProvider {
         return out;
     }
 
+    /** All cards: the everyday one of each place, then what is special. */
+    static List<JSONObject> cards(Context c) {
+        List<JSONObject> out = HorizonForecast.cards(c);
+        out.addAll(coming(c));
+        return out;
+    }
+
     static RemoteViews views(Context c, int id, Bundle options) {
-        int[] size = size(c, options);
-        List<JSONObject> events = coming(c);
+        List<JSONObject> events = cards(c);
+        int[] size = size(c, options, events.size());
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.horizon_widget);
         boolean several = events.size() > 1;
         v.setViewVisibility(R.id.horizon_cards, several ? View.VISIBLE : View.GONE);
@@ -114,6 +121,7 @@ public class HorizonWidget extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
             return v;
         }
+        centre(c, v, options);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             RemoteViews.RemoteCollectionItems.Builder cards = new RemoteViews.RemoteCollectionItems.Builder()
                 .setHasStableIds(true).setViewTypeCount(1);
@@ -132,6 +140,19 @@ public class HorizonWidget extends AppWidgetProvider {
         v.setOnClickPendingIntent(R.id.horizon_previous, turn(c, id, false));
         v.setOnClickPendingIntent(R.id.horizon_next, turn(c, id, true));
         return v;
+    }
+
+    /**
+     * A StackView gives its cards 90% of its size and puts the front one at the bottom left, so that the
+     * others show behind it. This makes the front one as large as the widget, and so centred: the others
+     * lie hidden below it until it is swiped away.
+     */
+    private static void centre(Context c, RemoteViews v, Bundle options) {
+        float density = c.getResources().getDisplayMetrics().density;
+        float[] dp = dp(options);
+        int frame = (int) Math.ceil(4 * density); // empty edge around each card
+        v.setViewPadding(R.id.horizon_cards, -frame, -Math.round(dp[1] * density / 10) - frame,
+            -Math.round(dp[0] * density / 10) - frame, -frame);
     }
 
     static RemoteViews card(Context c, List<JSONObject> events, int i, int[] size) {
@@ -174,13 +195,22 @@ public class HorizonWidget extends AppWidgetProvider {
             : new String[] { "No forecast", "No WRF run covers this place", foot };
     }
 
-    /** Pixels to draw: the widget's shape in portrait, capped so that all cards fit in one update. */
-    private static int[] size(Context c, Bundle options) {
+    /** Width and height in portrait. */
+    private static float[] dp(Bundle options) {
         float wide = options == null ? 0 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
         float high = options == null ? 0 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
-        if (wide <= 0 || high <= 0) wide = high = 156;
-        float shape = Math.max(0.9f, Math.min(2.6f, wide / high)); // a taller one is letterboxed
-        float px = Math.min(MAX_HEIGHT_PX, Math.min(high, wide / shape) * c.getResources().getDisplayMetrics().density);
-        return new int[] { Math.round(px * shape), Math.round(px) };
+        return wide <= 0 || high <= 0 ? new float[] { 156, 156 } : new float[] { wide, high };
+    }
+
+    /** Pixels to draw: the widget's shape in portrait, capped so that all cards fit in one update. */
+    private static int[] size(Context c, Bundle options, int cards) {
+        float wide = dp(options)[0], high = dp(options)[1];
+        float shape = Math.max(0.4f, Math.min(2.6f, wide / high));
+        float px = Math.min(MAX_HEIGHT_PX * Math.max(1, 0.9f / shape), Math.min(high, wide / shape) * c.getResources().getDisplayMetrics().density);
+        // The system refuses an update with more than one and a half screens of pictures.
+        android.util.DisplayMetrics screen = c.getResources().getDisplayMetrics();
+        double each = 1.2 * screen.widthPixels * screen.heightPixels / Math.max(1, cards);
+        px = (float) Math.min(px, Math.sqrt(each / shape));
+        return new int[] { (int) (px * shape), (int) px };
     }
 }

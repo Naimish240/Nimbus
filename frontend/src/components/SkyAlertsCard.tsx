@@ -245,8 +245,8 @@ export function SkyAlertsCard({
 
           {settings.enabled && Capacitor.getPlatform() === "android" && (
             <p className="text-xs text-muted-foreground">
-              The Horizon widget shows every kind of event at these places. Add it from your home
-              screen's widget list.
+              The Horizon widget shows tomorrow's weather and every kind of event at these places.
+              Add it from your home screen's widget list.
             </p>
           )}
           {problem && <p className="text-xs text-rose-300">{problem}</p>}

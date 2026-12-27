@@ -32,8 +32,8 @@ describe("sky alert settings", () => {
     expect(alertsUrl(on, [{ ...home, alerts: false }], "https://x")).toBeNull();
   });
 
-  it("names places only when there are several, and never sends the names", () => {
-    expect(alertNames([home])).toEqual([]);
+  it("names the places with alerts, and never sends the names", () => {
+    expect(alertNames([home, { ...hills, alerts: false }])).toEqual(["Home"]);
     expect(alertNames([home, hills])).toEqual(["Home", "Hills"]);
     expect(alertsUrl(on, [home, hills], "https://x")).not.toMatch(/Home|Hills/);
   });

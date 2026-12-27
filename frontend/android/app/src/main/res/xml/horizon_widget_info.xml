@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:autoAdvanceViewId="@id/horizon_cards"
     android:description="@string/horizon_description"
     android:initialLayout="@layout/horizon_widget"
     android:minWidth="140dp"

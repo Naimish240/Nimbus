@@ -15,6 +15,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.view.View;
 import android.widget.StackView;
+import android.widget.RemoteViews;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.work.Configuration;
 import androidx.work.testing.WorkManagerTestInitHelper;
@@ -99,7 +100,8 @@ public class HorizonWidgetTest {
             Bitmap b = HorizonScene.event(c, all[i], i % 4, 4, 440, 440);
             save("scene" + i, b);
             assertEquals(i == 6 ? 1 : 0, HorizonScene.when(c, all[i]).matches("[A-Z][a-z]{2} .*") ? 1 : 0); // the weekday only tomorrow
-            assertEquals("round corner", 0, b.getPixel(1, 1));
+            assertEquals("square in a stack", 255, Color.alpha(b.getPixel(1, 1)));
+            assertEquals("round alone", 0, HorizonScene.event(c, all[i], 0, 1, 440, 440).getPixel(1, 1));
             assertEquals(255, Color.alpha(b.getPixel(220, 220)));
         }
         save("wide", HorizonScene.event(c, all[0], 0, 3, 960, 440));
@@ -116,11 +118,7 @@ public class HorizonWidgetTest {
         int id = shadowOf(manager).createWidget(HorizonWidget.class, R.layout.horizon_widget);
         HorizonWidget.update(c);
         View v = HorizonWidget.views(c, id, null).apply(c, new android.appwidget.AppWidgetHostView(c));
-        v.measure(View.MeasureSpec.makeMeasureSpec(468, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(468, View.MeasureSpec.EXACTLY));
-        v.layout(0, 0, 468, 468);
-        shadowOf(android.os.Looper.getMainLooper()).idle();
-        v.measure(View.MeasureSpec.makeMeasureSpec(468, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(468, View.MeasureSpec.EXACTLY));
-        v.layout(0, 0, 468, 468);
+        lay(v, 468, 468);
         return v;
     }
 
@@ -149,6 +147,134 @@ public class HorizonWidgetTest {
         assertEquals(0, cards.getDisplayedChild());
         cards.showNext();
         assertEquals(1, cards.getDisplayedChild());
+    }
+
+    /** A forecast of two days from last midnight: {@code rain} mm/h all day, 10 to 20 degrees. */
+    private static JSONObject point(double rain, double cloud) throws Exception {
+        java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        JSONArray hours = new JSONArray();
+        for (int i = 0; i < 48; i++) {
+            hours.put(new JSONObject().put("time", iso.format(new java.util.Date(today(0, 0) + i * 60 * MIN)))
+                .put("t2", i % 24 == 14 ? 20.4 : 10).put("rh2", 60).put("precip", rain).put("cloud", cloud)
+                .put("vis", JSONObject.NULL).put("cape", JSONObject.NULL));
+        }
+        return new JSONObject().put("hours", hours);
+    }
+
+    private void forecast(JSONArray... days) {
+        SkyAlerts.prefs(c).edit().putString("forecast", new JSONArray(List.of(days)).toString()).commit();
+    }
+
+    @Test
+    public void everyPlaceHasTomorrowsWeatherFirst() throws Exception {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+        plan(soon("rainbow", 20, 0).put("look_deg", 62));
+        forecast(HorizonForecast.days(point(0, 5), 28.61, 77.21), HorizonForecast.days(point(0.6, 90), 30.45, 78.08));
+        View v = widget();
+        StackView cards = v.findViewById(R.id.horizon_cards);
+        assertEquals(3, cards.getCount());
+        String[] said = new String[3];
+        for (int i = 0; i < 3; i++) {
+            said[i] = String.valueOf(cards.getAdapter().getView(i, null, cards).findViewById(R.id.horizon_scene).getContentDescription());
+        }
+        assertEquals("Home. Tomorrow: Sunny, 10\u00b0 \u2013 20\u00b0. 1 of 3", said[0]);
+        assertEquals("Hill house. Tomorrow: Rain, 10\u00b0 \u2013 20\u00b0  \u00b7  14 mm. 2 of 3", said[1]);
+        assertTrue(said[2], said[2].contains("rainbow"));
+        for (int[] size : new int[][] { { 156, 156 }, { 330, 156 }, { 156, 260 }, { 110, 110 } }) {
+            frontCardFillsTheWidget(size[0], size[1]);
+        }
+    }
+
+    private void frontCardFillsTheWidget(int wide, int high) throws Exception {
+        android.os.Bundle o = new android.os.Bundle();
+        o.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wide);
+        o.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, high);
+        View v = HorizonWidget.views(c, 1, o).apply(c, new android.appwidget.AppWidgetHostView(c));
+        lay(v, wide * 3, high * 3);
+        StackView cards = v.findViewById(R.id.horizon_cards);
+        save("stack" + wide + "x" + high, picture(v));
+        View frame = null; // the card on top
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < cards.getChildCount(); i++) {
+            View child = cards.getChildAt(i);
+            all.append(child).append(" alpha ").append(child.getAlpha()).append('\n');
+            if (child instanceof android.widget.FrameLayout && child.getVisibility() == View.VISIBLE && child.getAlpha() > 0) frame = child;
+        }
+        assertTrue(all.toString(), frame != null);
+        // Where it is drawn: the frame, moved by the stack.
+        assertEquals("left", 0, frame.getX() + frame.getPaddingLeft(), 1.5);
+        assertEquals("top", 0, frame.getY() + frame.getPaddingTop(), 1.5);
+        assertEquals("right", v.getWidth(), frame.getX() + frame.getWidth() - frame.getPaddingRight(), 1.5);
+        assertEquals("bottom", v.getHeight(), frame.getY() + frame.getHeight() - frame.getPaddingBottom(), 1.5);
+        // Down brings the next card, up the one before.
+        int first = cards.getDisplayedChild();
+        swipe(cards, 1);
+        assertEquals((first + 1) % 3, cards.getDisplayedChild());
+        swipe(cards, -1);
+        assertEquals(first, cards.getDisplayedChild());
+    }
+
+    private static void swipe(View v, int down) {
+        long t = android.os.SystemClock.uptimeMillis();
+        float x = v.getWidth() / 2f, y = v.getHeight() / 2f, far = v.getHeight() * 0.45f * down;
+        for (int i = 0; i <= 10; i++) {
+            int what = i == 0 ? android.view.MotionEvent.ACTION_DOWN : i == 10 ? android.view.MotionEvent.ACTION_UP : android.view.MotionEvent.ACTION_MOVE;
+            v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + i * 16, what, x, y + far * Math.min(i, 9) / 9, 0));
+        }
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+    }
+
+    private static void lay(View v, int wide, int high) {
+        for (int i = 0; i < 2; i++) {
+            v.measure(View.MeasureSpec.makeMeasureSpec(wide, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(high, View.MeasureSpec.EXACTLY));
+            v.layout(0, 0, wide, high);
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+        }
+    }
+
+    @Test
+    public void quietDaysStillShowTheWeather() throws Exception {
+        plan();
+        forecast(HorizonForecast.days(point(0, 50), 28.61, 77.21));
+        View v = widget();
+        String said = String.valueOf(v.findViewById(R.id.horizon_single).getContentDescription());
+        assertTrue(said, said.startsWith("Home. Tomorrow: Partly cloudy"));
+        v.findViewById(R.id.horizon_single).performClick();
+        JSONObject open = new JSONObject(shadowOf((Application) c).getNextStartedActivity().getStringExtra(SkyAlerts.EXTRA_ALERT));
+        assertEquals("forecast", open.getString("type"));
+        assertEquals(28.61, open.getDouble("lat"), 1e-9);
+        // Tomorrow is not out yet: today, and it says so. Half a night is no day.
+        JSONObject half = point(0, 5);
+        while (half.getJSONArray("hours").length() > 29) half.getJSONArray("hours").remove(29);
+        forecast(HorizonForecast.days(half, 28.61, 77.21));
+        assertEquals("Today", HorizonForecast.cards(c).get(0).getString("when"));
+    }
+
+    @Test
+    public void allCardsFitInOneUpdate() throws Exception {
+        plan(soon("rainbow", 20, 0), soon("lightning", 60, 1), soon("stars", 90, 0), soon("sunset", 95, 0));
+        JSONArray days = HorizonForecast.days(point(0, 50), 28.61, 77.21);
+        forecast(days, days, days, days, days, days, days, days);
+        android.os.Bundle wide = new android.os.Bundle();
+        wide.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 380);
+        wide.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160);
+        RemoteViews all = HorizonWidget.views(c, 1, wide);
+        long bytes = ((Number) RemoteViews.class.getMethod("estimateMemoryUsage").invoke(all)).longValue(); // hidden, but what the system checks
+        android.util.DisplayMetrics d = c.getResources().getDisplayMetrics();
+        assertTrue("" + bytes, bytes < 6L * d.widthPixels * d.heightPixels);
+    }
+
+    @Test
+    public void drawsEveryWeather() throws Exception {
+        String[] kinds = { "clear", "mostly-clear", "partly-cloudy", "mostly-cloudy", "overcast", "haze", "fog", "drizzle", "rain", "heavy-rain", "snow", "thunder" };
+        for (int i = 0; i < kinds.length; i++) {
+            JSONObject e = new JSONObject().put("type", "forecast").put("kind", kinds[i]).put("label", kinds[i]).put("when", "Tomorrow")
+                .put("name", "Hill house").put("lo", 11.6).put("hi", 27.2).put("rain", i > 6 ? 6 : 0);
+            Bitmap b = HorizonScene.event(c, e, 1, 4, 440, 440);
+            save("weather" + (char) ('a' + i), b);
+            assertEquals(255, Color.alpha(b.getPixel(220, 220)));
+        }
     }
 
     @Test
