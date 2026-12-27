@@ -20,7 +20,7 @@ The forecasts come from NOAA GFS and ECMWF IFS, read straight from their `.grib2
   <tr>
     <td width="33%"><img src=".github/readme/forecast.jpg" alt="Forecast panel with current conditions, the next 24 hours, daily highs and lows, wind, humidity, rain and cloud cover"></td>
     <td width="33%"><img src=".github/readme/sky-alerts.jpg" alt="Places and Sky Alerts settings, with three saved places, a switch for each kind of alert, and quiet hours"></td>
-    <td width="33%"><img src=".github/readme/horizon-widget.jpg" alt="Six example cards of the Horizon Android widget: rainbow, storm, stars, sunset, sunrise and sea of clouds"></td>
+    <td width="33%"><img src=".github/readme/horizon-widget.jpg" alt="Six example cards of the Horizon Android widget: tomorrow's weather, rainbow, storm, stars, sunset and sunrise"></td>
   </tr>
   <tr>
     <td align="center">Forecast for a place</td>
@@ -43,7 +43,7 @@ Satellite imagery in the pictures: see [Credits](#credits).
 - **Saved Places:** Keep up to 8 places. They are stored on your device.
 - **Sky Alerts:** The phone app can notify you about rainbows, lightning, vivid sunrises and sunsets (with a hint of golden or pink), valley fog, seas of cloud and clear nights for stars.
 - **Best Spot Nearby:** Shows where within 50 km a sky event is clearly likelier than at your pin.
-- **Horizon Widget (Android):** Upcoming sky events at your saved places, on the home screen.
+- **Horizon Widget (Android):** Tomorrow's weather and upcoming sky events at your saved places, on the home screen.
 - **WRF Forecasts:** Detailed runs with output every 15 minutes, once or repeated daily. Sky alerts and best spots need a WRF run that covers the place; everywhere else the app uses the global models.
 - **Tech:** React, Tailwind CSS, TanStack Router, Vite, CesiumJS and Capacitor in front; FastAPI, `xarray` and `cfgrib` behind.
 
